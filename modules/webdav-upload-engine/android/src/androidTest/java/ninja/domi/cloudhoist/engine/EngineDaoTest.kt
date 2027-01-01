@@ -69,6 +69,43 @@ class EngineDaoTest {
   }
 
   @Test
+  fun scansExtendTheActiveBatchAndLeavePastUploadsAndFailuresOutOfTheNextOne() {
+    var clock = 100L
+    val recorder = SourceRevisionRecorder(dao, now = { ++clock })
+    fun scan(count: Int) {
+      val files = List(count) { discoveredFile("p$it", "$it.jpg", 10, 1) }
+      recorder.record(source(), files, true, requireExisting = true)
+    }
+    fun progress() = overallUploadProgress(dao.queueCounts())
+    fun complete() {
+      val next = dao.claimNext(++clock, "upload")!!
+      assertEquals(1, dao.completeClaim(next.id, "upload", ++clock))
+    }
+
+    scan(2)
+    complete()
+    val failed = dao.claimNext(++clock, "upload")!!
+    assertEquals(1, dao.blockClaim(failed.id, "upload", "quota", "quota"))
+    assertEquals(OverallUploadProgress(1, 2), progress())
+    scan(4)
+    assertEquals(OverallUploadProgress(0, 2), progress())
+    complete()
+    scan(4)
+    assertEquals(OverallUploadProgress(1, 2), progress())
+    scan(5)
+    assertEquals(OverallUploadProgress(1, 3), progress())
+    complete()
+    complete()
+    assertEquals(OverallUploadProgress(3, 3), progress())
+    assertEquals(1, dao.queueCounts().failed)
+    assertEquals(1, dao.retryJob(failed.id))
+    assertEquals(OverallUploadProgress(0, 1), progress())
+    complete()
+    assertEquals(OverallUploadProgress(1, 1), progress())
+    assertEquals(5, dao.queueCounts().uploaded)
+  }
+
+  @Test
   fun completedFolderCountIncludesDistinctBackedUpFiles() {
     dao.enqueueRevision(revision("old"), job("old", "old", 1).copy(state = JobState.COMPLETED, remoteFileName = "photo.jpg"))
     dao.enqueueRevision(revision("new", byteCount = 11), job("new", "new", 2).copy(state = JobState.COMPLETED, remoteFileName = "photo.jpg"))
@@ -203,6 +240,7 @@ class EngineDaoTest {
     dao = database.engineDao()
     assertEquals(1, dao.accountCount())
     assertEquals(1, dao.jobCount())
+    assertTrue(dao.job("j1")!!.inBatch)
     dao.wipe()
     assertEquals(0, dao.accountCount())
     assertEquals(0, dao.sourceCount("source-1"))
@@ -438,6 +476,34 @@ class EngineDaoTest {
       migrated.query("SELECT lastSeenAt FROM local_revisions WHERE id = 'revision-1'").use { cursor ->
         assertTrue(cursor.moveToFirst())
         assertEquals(100L, cursor.getLong(0))
+      }
+    }
+  }
+
+  @Test
+  fun migrationSevenToEightIncludesOnlyOutstandingWorkInProgress() {
+    val name = "engine-migration-seven-eight.db"
+    migrationHelper.createDatabase(name, 7).apply {
+      execSQL(
+        "INSERT INTO accounts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        arrayOf("account-1", "https://cloud.test", "login", "dav", "Domi", 1, "34", 1, null, "key", null),
+      )
+      execSQL(
+        "INSERT INTO sources VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        arrayOf("source-1", "account-1", "Camera", "media_store", "content://media", "[]", 1, 1, 100, null, "replace"),
+      )
+      for (state in listOf("queued", "running", "retry_wait", "blocked", "completed", "cancelled")) {
+        execSQL("INSERT INTO local_revisions VALUES (?, 'source-1', ?, 'content://photo', ?, 10, 1, 100, NULL, NULL, 100)",
+          arrayOf(state, state, state))
+        execSQL("INSERT INTO upload_jobs VALUES (?, 'account-1', 'source-1', ?, '[]', ?, ?, 100, NULL, NULL, NULL, 0, NULL, NULL, NULL)",
+          arrayOf(state, state, state, state))
+      }
+      close()
+    }
+    migrationHelper.runMigrationsAndValidate(name, 8, true, EngineRoomDatabase.MIGRATION_7_8).use { migrated ->
+      migrated.query("SELECT state FROM upload_jobs WHERE inBatch = 1 ORDER BY state").use { cursor ->
+        val states = buildList { while (cursor.moveToNext()) add(cursor.getString(0)) }
+        assertEquals(listOf("queued", "retry_wait", "running"), states)
       }
     }
   }

@@ -166,7 +166,13 @@ interface EngineDao {
   fun source(sourceId: String): SourceEntity?
 
   @Query("UPDATE sources SET enabled = :enabled WHERE id = :sourceId")
-  fun setSourceEnabled(sourceId: String, enabled: Boolean)
+  fun updateSourceEnabled(sourceId: String, enabled: Boolean)
+
+  @Transaction
+  fun setSourceEnabled(sourceId: String, enabled: Boolean) {
+    updateSourceEnabled(sourceId, enabled)
+    if (enabled) includePendingUploads()
+  }
 
   @Query("SELECT * FROM sources ORDER BY createdAt ASC, id ASC")
   fun allSources(): List<SourceEntity>
@@ -193,10 +199,35 @@ interface EngineDao {
       COUNT(CASE WHEN state IN ('queued', 'retry_wait') THEN 1 END) AS queued,
       COUNT(CASE WHEN state = 'running' THEN 1 END) AS uploading,
       COUNT(CASE WHEN state = 'blocked' THEN 1 END) AS failed,
-      COUNT(CASE WHEN state = 'completed' THEN 1 END) AS uploaded
+      COUNT(CASE WHEN state = 'completed' THEN 1 END) AS uploaded,
+      COUNT(CASE WHEN inBatch AND state = 'completed' THEN 1 END) AS batchUploaded,
+      COUNT(CASE WHEN inBatch AND state = 'blocked' THEN 1 END) AS batchFailed
     FROM upload_jobs WHERE sourceId IN (SELECT id FROM sources WHERE enabled = 1)
   """)
   fun queueCounts(): QueueCounts
+
+  // A scan can add work while a batch is paused or waiting to retry. Only start
+  // fresh when none of the previous batch is still pending in an enabled folder.
+  @Query("""
+    UPDATE upload_jobs SET inBatch = 0 WHERE inBatch = 1 AND NOT EXISTS (
+      SELECT 1 FROM upload_jobs j JOIN sources s ON s.id = j.sourceId
+      WHERE j.inBatch = 1 AND s.enabled = 1 AND j.state IN ('queued', 'running', 'retry_wait')
+    )
+  """)
+  fun clearFinishedBatch()
+
+  @Query("""
+    UPDATE upload_jobs SET inBatch = 1
+    WHERE inBatch = 0 AND state IN ('queued', 'running', 'retry_wait')
+      AND sourceId IN (SELECT id FROM sources WHERE enabled = 1)
+  """)
+  fun markPendingBatch()
+
+  @Transaction
+  fun includePendingUploads() {
+    clearFinishedBatch()
+    markPendingBatch()
+  }
 
   @Query("""
     SELECT sourceId,
@@ -435,12 +466,15 @@ interface EngineDao {
 
   @Query("""
     UPDATE upload_jobs SET state = 'queued', retryAt = NULL, blockerCode = NULL,
-      lastErrorCode = NULL, attemptCount = 0
+      lastErrorCode = NULL, attemptCount = 0, inBatch = CASE WHEN state = 'blocked' THEN 0 ELSE inBatch END
     WHERE id = :jobId AND state IN ('blocked', 'retry_wait')
       AND accountId IN (SELECT id FROM accounts WHERE blockerCode IS NULL)
       AND sourceId IN (SELECT id FROM sources WHERE enabled = 1 AND blockerCode IS NULL)
   """)
-  fun retryJob(jobId: String): Int
+  fun requeueJob(jobId: String): Int
+
+  @Transaction
+  fun retryJob(jobId: String): Int = requeueJob(jobId).also { if (it > 0) includePendingUploads() }
 
   @Query("UPDATE accounts SET blockerCode = :blockerCode WHERE id = :accountId")
   fun markAccountBlocked(accountId: String, blockerCode: String): Int
@@ -463,13 +497,17 @@ interface EngineDao {
   @Query(
     """
     UPDATE upload_jobs
-    SET state = 'queued', retryAt = NULL, blockerCode = NULL, lastErrorCode = NULL, attemptCount = 0
+    SET state = 'queued', retryAt = NULL, blockerCode = NULL, lastErrorCode = NULL, attemptCount = 0,
+      inBatch = CASE WHEN state = 'blocked' THEN 0 ELSE inBatch END
     WHERE (state = 'blocked' OR state = 'retry_wait')
       AND accountId IN (SELECT id FROM accounts WHERE blockerCode IS NULL)
       AND sourceId IN (SELECT id FROM sources WHERE enabled = 1 AND blockerCode IS NULL)
     """,
   )
-  fun retryEligibleFailures(): Int
+  fun requeueEligibleFailures(): Int
+
+  @Transaction
+  fun retryEligibleFailures(): Int = requeueEligibleFailures().also { if (it > 0) includePendingUploads() }
 
   @Query("DELETE FROM accounts")
   fun deleteAllAccounts(): Int
@@ -478,6 +516,9 @@ interface EngineDao {
   fun enqueueRevision(revision: LocalRevisionEntity, job: UploadJobEntity): Boolean {
     if (insertRevision(revision) == -1L) return false
     insertJob(job)
+    if (job.state == JobState.QUEUED || job.state == JobState.RUNNING || job.state == JobState.RETRY_WAIT) {
+      includePendingUploads()
+    }
     return true
   }
 
@@ -554,7 +595,7 @@ interface EngineDao {
   fun supersededJobs(sourceId: String, scanAt: Long): List<UploadJobEntity>
 
   @Query("""
-    UPDATE upload_jobs SET state = 'queued', attemptCount = 0
+    UPDATE upload_jobs SET state = 'queued', attemptCount = 0, inBatch = 0
     WHERE sourceId = :sourceId AND state = 'cancelled' AND revisionId IN (
       SELECT id FROM local_revisions WHERE sourceId = :sourceId AND lastSeenAt = :scanAt
     )
@@ -595,6 +636,7 @@ interface EngineDao {
     for (job in superseded) {
       updateJob(job.copy(state = JobState.CANCELLED, retryAt = null, blockerCode = null, lastErrorCode = null))
     }
+    if (jobsAdded > 0) includePendingUploads()
     return DiscoveryWriteCounts(revisionsAdded, jobsAdded, superseded)
   }
 
@@ -624,7 +666,7 @@ interface EngineDao {
     ChunkCheckpointEntity::class,
     EngineSettingEntity::class,
   ],
-  version = 7,
+  version = 8,
   exportSchema = true,
 )
 @TypeConverters(EngineTypeConverters::class)
@@ -647,6 +689,7 @@ abstract class EngineRoomDatabase : RoomDatabase() {
         MIGRATION_4_5,
         MIGRATION_5_6,
         MIGRATION_6_7,
+        MIGRATION_7_8,
       ).build()
         .also { instance = it }
     }
@@ -765,11 +808,21 @@ abstract class EngineRoomDatabase : RoomDatabase() {
         database.execSQL("UPDATE local_revisions SET lastSeenAt = discoveredAt")
       }
     }
+
     val MIGRATION_6_7 = object : Migration(6, 7) {
       override fun migrate(database: SupportSQLiteDatabase) {
         database.execSQL("CREATE TABLE IF NOT EXISTS engine_settings (`key` TEXT NOT NULL PRIMARY KEY, value TEXT NOT NULL)")
       }
     }
 
+    val MIGRATION_7_8 = object : Migration(7, 8) {
+      override fun migrate(database: SupportSQLiteDatabase) {
+        database.execSQL("ALTER TABLE upload_jobs ADD COLUMN inBatch INTEGER NOT NULL DEFAULT 0")
+        database.execSQL("""
+          UPDATE upload_jobs SET inBatch = 1 WHERE state IN ('queued', 'running', 'retry_wait')
+            AND sourceId IN (SELECT id FROM sources WHERE enabled = 1)
+        """)
+      }
+    }
   }
 }

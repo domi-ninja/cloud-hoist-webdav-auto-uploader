@@ -8,7 +8,14 @@ import androidx.room.PrimaryKey
 
 data class SourceQueueCounts(val sourceId: String, val pending: Int, val failed: Int, val uploaded: Int)
 
-data class QueueCounts(val queued: Int, val uploading: Int, val failed: Int, val uploaded: Int)
+data class QueueCounts(
+  val queued: Int,
+  val uploading: Int,
+  val failed: Int,
+  val uploaded: Int,
+  val batchUploaded: Int = 0,
+  val batchFailed: Int = 0,
+)
 
 @Entity(tableName = "accounts")
 data class AccountEntity(
@@ -128,6 +135,7 @@ data class UploadJobEntity(
   val claimToken: String?,
   val blockerCode: String?,
   val lastErrorCode: String?,
+  @ColumnInfo(defaultValue = "0") val inBatch: Boolean = false,
 )
 
 @Entity(

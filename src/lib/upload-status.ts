@@ -49,10 +49,9 @@ export function engineStatus(snapshot: EngineSnapshot, now: number) {
   return "Ready to upload";
 }
 
-// Native queue totals include only enabled sources; failed files still count as unfinished.
+// The notification and both screens use the same batch, independent of upload history.
 export function uploadProgress(snapshot: EngineSnapshot) {
-  const { queued, uploading, failed, uploaded } = snapshot.queue;
-  const total = queued + uploading + failed + uploaded;
+  const { uploaded, total } = snapshot.queue.batch;
   return { uploaded, total, fraction: total === 0 ? 0 : uploaded / total };
 }
 

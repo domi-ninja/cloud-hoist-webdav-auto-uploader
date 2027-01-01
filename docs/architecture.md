@@ -27,6 +27,8 @@ The upload worker reads the folder settings after claiming a file. During stream
 
 Global constraints default to unmetered networks and battery-not-low, with charging optional. Pause cancels upload work; Resume schedules it again. A disabled folder keeps its pending work but contributes nothing to overall progress or estimated remaining time.
 
+Backups, Status and the Android notification count files in the current upload batch. Room marks pending jobs when a scan adds new or changed files. Further discoveries join the batch while any enabled folder has work queued, running or waiting to retry. Pausing uploads or restarting the app preserves those marks. A failed file stays in the batch total until the next batch starts. Once the queue is idle, the screens hide the bar. The next discovery or manual retry starts a fresh count. Older failures stay in Issues.
+
 Successful upload records are the completion receipts. Completed-folder counts deduplicate remote target paths, so editing and uploading the same file again does not increase the file count. Normal scans do not restore remotely deleted files. Removing a backup clears its queue and history, leaving phone and server files intact.
 
 `PhoneUploadReadme` maintains `Read me - Cloud Hoist.txt` inside the configured backup root, initially `Phone Uploads`. When enabled pending work is finished, it writes the timestamp of the latest completed upload in that root. Metadata-write failures retry without re-uploading completed media.

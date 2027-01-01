@@ -115,6 +115,7 @@ class EngineWorkSchedulerTest {
 
     assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC, info.foregroundServiceType)
     assertEquals("Pause", info.notification.actions.single().title)
+    assertEquals("0/2 files uploaded", info.notification.extras.getCharSequence(android.app.Notification.EXTRA_TEXT).toString())
   }
 
   @Test

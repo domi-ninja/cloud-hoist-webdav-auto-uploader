@@ -74,6 +74,7 @@ internal class FixtureUploadEngine(
       "uploading" to 0,
       "failed" to 0,
       "uploaded" to 0,
+      "batch" to mapOf("uploaded" to 0, "total" to scanCount),
     ),
     "recentJobs" to emptyList<Map<String, Any?>>(),
     "blockers" to listOf(

@@ -31,7 +31,7 @@ function snapshot(worker: EngineSnapshot["worker"]): EngineSnapshot {
       collisionPolicy: "replace",
       lastScanAt: null,
     }],
-    queue: { queued: 1, uploading: 0, failed: 0, uploaded: 0 },
+    queue: { queued: 1, uploading: 0, failed: 0, uploaded: 0, batch: { uploaded: 0, total: 1 } },
     recentJobs: [],
     blockers: [],
     worker,
@@ -85,27 +85,27 @@ describe("upload status", () => {
 
   it("does not claim all files are uploaded while a disabled folder has pending files", () => {
     const state = snapshot({ state: "waiting", reason: "Camera backup is disabled" });
-    state.queue = { queued: 1734, uploading: 0, failed: 0, uploaded: 2679 };
+    state.queue = { queued: 37, uploading: 0, failed: 13, uploaded: 5544, batch: { uploaded: 0, total: 37 } };
     expect(engineStatus(state, 0)).toBe("Camera backup is disabled");
-    expect(uploadProgress(state)).toEqual({ uploaded: 2679, total: 4413, fraction: 2679 / 4413 });
+    expect(uploadProgress(state)).toEqual({ uploaded: 0, total: 37, fraction: 0 });
   });
 
   it("counts uploading and failed files in the total without counting them as completed", () => {
     const state = snapshot({ state: "uploading", jobId: "job", bytesSent: 0, totalBytes: 20 });
-    state.queue = { queued: 7, uploading: 1, failed: 2, uploaded: 10 };
+    state.queue = { queued: 7, uploading: 1, failed: 15, uploaded: 5554, batch: { uploaded: 10, total: 20 } };
     expect(uploadProgress(state)).toEqual({ uploaded: 10, total: 20, fraction: 0.5 });
     expect(engineStatus(state, 0)).toBe("Uploading");
   });
 
   it("handles an empty queue without invalid progress", () => {
     const state = snapshot({ state: "idle" });
-    state.queue = { queued: 0, uploading: 0, failed: 0, uploaded: 0 };
+    state.queue = { queued: 0, uploading: 0, failed: 0, uploaded: 5544, batch: { uploaded: 0, total: 0 } };
     expect(uploadProgress(state)).toEqual({ uploaded: 0, total: 0, fraction: 0 });
   });
 
   it("reports completion only when no files remain", () => {
     const state = snapshot({ state: "idle" });
-    state.queue = { queued: 0, uploading: 0, failed: 0, uploaded: 10 };
+    state.queue = { queued: 0, uploading: 0, failed: 0, uploaded: 5554, batch: { uploaded: 10, total: 10 } };
     expect(engineStatus(state, 0)).toBe("All files uploaded");
     expect(uploadProgress(state).fraction).toBe(1);
   });

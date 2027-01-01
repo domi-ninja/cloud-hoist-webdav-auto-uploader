@@ -108,7 +108,7 @@ describe("native engine contract", () => {
         account: { status: "not_configured" },
         engine: { state: "running" },
         sources: [],
-        queue: { queued: 0, uploading: 0, failed: 0, uploaded: 0 },
+        queue: { queued: 0, uploading: 0, failed: 0, uploaded: 0, batch: { uploaded: 0, total: 0 } },
         recentJobs: [],
         blockers: [],
       }),

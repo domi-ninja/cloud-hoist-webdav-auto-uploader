@@ -57,7 +57,7 @@ class TransferNotification(
     return NotificationCompat.Builder(appContext, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.stat_sys_upload)
       .setContentTitle("Uploading to Nextcloud")
-      .setContentText("${progress.uploaded}/${progress.total} files uploaded")
+      .setContentText("${progress.uploaded}/${progress.total} ${if (progress.total == 1) "file" else "files"} uploaded")
       .setOnlyAlertOnce(true)
       .setOngoing(true)
       .setSilent(true)
@@ -110,5 +110,5 @@ private const val MAX_NOTIFICATION_FILE_NAME = 80
 data class OverallUploadProgress(val uploaded: Int, val total: Int)
 
 internal fun overallUploadProgress(counts: QueueCounts) = OverallUploadProgress(
-  counts.uploaded, counts.uploaded + counts.queued + counts.uploading + counts.failed,
+  counts.batchUploaded, counts.batchUploaded + counts.queued + counts.uploading + counts.batchFailed,
 )

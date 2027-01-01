@@ -74,6 +74,7 @@ class RoomEngineViewTest {
     assertEquals(1, queue["uploading"])
     assertEquals(1, queue["failed"])
     assertEquals(1, queue["uploaded"])
+    assertEquals(mapOf("uploaded" to 0, "total" to 2), queue["batch"])
     val sources = snapshot["sources"] as List<*>
     assertEquals("/Auto Upload/Camera", (sources.single() as Map<*, *>)["remotePath"])
     val worker = snapshot["worker"] as Map<*, *>

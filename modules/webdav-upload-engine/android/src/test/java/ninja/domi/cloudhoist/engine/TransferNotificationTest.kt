@@ -13,8 +13,10 @@ class TransferNotificationTest {
   }
 
   @Test
-  fun overallProgressUsesTheWholeQueueIncludingFailures() {
-    assertEquals(OverallUploadProgress(10, 20), overallUploadProgress(QueueCounts(7, 1, 2, 10)))
+  fun overallProgressOnlyIncludesFailuresAndCompletionsFromThisBatch() {
+    assertEquals(OverallUploadProgress(0, 37), overallUploadProgress(QueueCounts(36, 1, 13, 5544)))
+    val counts = QueueCounts(7, 1, 15, 5554, batchUploaded = 10, batchFailed = 2)
+    assertEquals(OverallUploadProgress(10, 20), overallUploadProgress(counts))
     assertEquals(OverallUploadProgress(0, 0), overallUploadProgress(QueueCounts(0, 0, 0, 0)))
   }
 

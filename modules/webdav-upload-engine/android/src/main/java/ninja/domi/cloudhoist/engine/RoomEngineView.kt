@@ -31,6 +31,7 @@ class RoomEngineView(
     val blockers = blockers(account, jobs)
     val running = jobs.firstOrNull { it.state == JobState.RUNNING }
     val queue = dao.queueCounts()
+    val batch = overallUploadProgress(queue)
     val sources = sources()
     val canEstimate = running != null && scheduler.pausedAt == null && blockers.isEmpty() &&
       waitingReason == null && queue.failed == 0
@@ -53,6 +54,7 @@ class RoomEngineView(
         "uploading" to queue.uploading,
         "failed" to queue.failed,
         "uploaded" to queue.uploaded,
+        "batch" to mapOf("uploaded" to batch.uploaded, "total" to batch.total),
         "estimatedRemainingSeconds" to remainingSeconds,
       ),
       "recentJobs" to jobs.map(::jobMap),

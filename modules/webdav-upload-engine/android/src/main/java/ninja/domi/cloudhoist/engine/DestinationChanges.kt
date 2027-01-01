@@ -308,6 +308,7 @@ class DestinationChangeManager(
             dao.deleteChunkCheckpoint(job.id)
             dao.updateJob(job.copy(remotePathSegments = path, remoteFileName = file?.to?.last() ?: job.remoteFileName,
               state = if (requeue) JobState.QUEUED else job.state,
+              inBatch = job.inBatch && !(requeue && (job.state == JobState.COMPLETED || job.state == JobState.BLOCKED)),
               completedAt = if (requeue) null else job.completedAt, startedAt = null, retryAt = null,
               attemptCount = 0, claimToken = null, blockerCode = null, lastErrorCode = null))
           }
@@ -321,6 +322,7 @@ class DestinationChangeManager(
           dao.upsertSource(source.copy(remotePathSegments = route.to,
             blockerCode = source.blockerCode.takeUnless { it in setOf("remote_missing", "remote_permission", "invalid_path") }))
         }
+        dao.includePendingUploads()
         op.root?.let { dao.putSetting(EngineSettingEntity(BACKUP_ROOT, JSONArray(it).toString())) }
         op.state = "completed"; save(op)
       }

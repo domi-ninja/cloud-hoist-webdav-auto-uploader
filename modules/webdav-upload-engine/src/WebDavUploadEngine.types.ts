@@ -54,6 +54,10 @@ export const sourceSummarySchema = z.object({
 });
 
 export const queueCountsSchema = z.object({
+  batch: z.object({
+    uploaded: z.number().int().nonnegative(),
+    total: z.number().int().nonnegative(),
+  }),
   estimatedRemainingSeconds: z.number().nonnegative().nullable().optional(),
   queued: z.number().int().nonnegative(),
   uploading: z.number().int().nonnegative(),
