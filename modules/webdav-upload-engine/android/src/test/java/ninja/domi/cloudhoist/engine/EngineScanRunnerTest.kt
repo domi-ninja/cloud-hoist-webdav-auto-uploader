@@ -100,6 +100,20 @@ class EngineScanRunnerTest {
     assertEquals(1, drains)
   }
 
+  @Test
+  fun stoppedWorkerSkipsRemainingFoldersButSchedulesDiscoveredFiles() {
+    var stopped = false
+    var drains = 0
+    val runner = EngineScanRunner(
+      sources = { listOf(source("first"), source("later")) },
+      scanSource = { id -> stopped = true; result(id, jobsAdded = 1) },
+      requestQueueDrain = { drains++ },
+      isStopped = { stopped },
+    )
+    assertEquals(ScanBatchResult(1, 1, incomplete = true), runner.reconcile())
+    assertEquals(1, drains)
+  }
+
   private fun result(sourceId: String, jobsAdded: Int) = SourceScanResult(
     sourceId = sourceId,
     preview = SourcePreview(0, 0, null),

@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, usePathname, useRouter } from "expo-router";
 import { Linking, ScrollView, Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
 import { Switch } from "react-native-paper";
@@ -36,11 +36,12 @@ export default function SettingsScreen() {
   const [rootError, setRootError] = useState<string>();
   const [destinationRequest, setDestinationRequest] = useState<DestinationChangeRequest>();
   const [resumingChange, setResumingChange] = useState(false);
+  const focused = usePathname() === "/settings";
   const pending = useQuery({ queryKey: ["engine", "destination-change"], queryFn: async () => {
     const result = await webDavUploadEngine.getDestinationChange();
     if (!result.ok) throw new Error(result.error.message);
     return result.value;
-  }, refetchInterval: 2000 });
+  }, enabled: focused });
 
   const closeAccount = () => {
     setAccountOpen(false);

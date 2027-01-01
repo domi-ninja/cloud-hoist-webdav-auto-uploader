@@ -15,18 +15,20 @@ private val cancellationWatch = Executors.newSingleThreadScheduledExecutor { tas
 internal fun <T> executeCancellable(
   client: OkHttpClient,
   request: Request,
-  isCancelled: () -> Boolean,
+  isCancelled: (() -> Boolean)?,
   read: (Response) -> T,
 ): T {
-  if (isCancelled()) throw TransferCancelledException()
   val call = client.newCall(request)
+  // Atomic final moves and cleanup cannot be cancelled. Don't wake a watchdog for them.
+  if (isCancelled == null) return call.execute().use(read)
+  if (isCancelled()) throw TransferCancelledException()
   val cancelled = AtomicBoolean(false)
   val watch = cancellationWatch.scheduleWithFixedDelay({
     if (isCancelled()) {
       cancelled.set(true)
       call.cancel()
     }
-  }, 0, 100, TimeUnit.MILLISECONDS)
+  }, 250, 250, TimeUnit.MILLISECONDS)
   try {
     return call.execute().use(read)
   } catch (error: Exception) {

@@ -33,7 +33,7 @@ class MediaObserverWorker(
       val preferences = EnginePreferences(applicationContext)
       preferences.scanStarted("media")
       try {
-        val scan = EngineScanRunner.create(applicationContext).scanMedia()
+        val scan = EngineScanRunner.create(applicationContext) { isStopped }.scanMedia()
         if (scan.incomplete) {
           preferences.workerIdle()
           Result.retry()
@@ -60,7 +60,7 @@ class ReconciliationWorker(
     val preferences = EnginePreferences(applicationContext)
     preferences.scanStarted("all")
     try {
-      val scan = EngineScanRunner.create(applicationContext).reconcile()
+      val scan = EngineScanRunner.create(applicationContext) { isStopped }.reconcile()
       if (scan.incomplete) {
         preferences.workerIdle()
         Result.retry()
@@ -114,7 +114,7 @@ class QueueDrainWorker(
     val drain = QueueDrainRunner.create(
       context = applicationContext,
       isStopped = { isStopped },
-      onProgress = {
+      onCompleted = {
         val now = android.os.SystemClock.elapsedRealtime()
         if (notification != null && now - lastNotificationUpdate >= 1_000) {
           notification.update(dao.queueCounts())
@@ -122,6 +122,7 @@ class QueueDrainWorker(
         }
       },
     ).run()
+    if (isStopped) return Result.retry()
     notification?.update(dao.queueCounts())
     val credential = AndroidAccountRepository(applicationContext, dao).credential()
     val readmeUpdated = credential == null || PhoneUploadReadme().updateAfterSync(applicationContext, dao, credential)

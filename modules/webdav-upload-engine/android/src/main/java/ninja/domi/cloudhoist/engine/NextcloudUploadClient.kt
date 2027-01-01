@@ -158,7 +158,7 @@ class NextcloudUploadClient(
     else -> throw AccountUnsupportedResponseException()
   }
 
-  private fun <T> execute(request: Request, isCancelled: () -> Boolean = { false }, read: (Response) -> T): T = try {
+  private fun <T> execute(request: Request, isCancelled: (() -> Boolean)? = null, read: (Response) -> T): T = try {
     executeCancellable(httpClient, request, isCancelled, read)
   } catch (error: SSLHandshakeException) {
     if (generateSequence(error as Throwable?) { it.cause }.any { it is CertificateException }) {

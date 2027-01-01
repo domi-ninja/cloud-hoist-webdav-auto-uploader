@@ -107,6 +107,9 @@ interface EngineDao {
   @Query("SELECT * FROM local_revisions WHERE sourceId = :sourceId AND lastSeenAt = :scanAt")
   fun currentRevisions(sourceId: String, scanAt: Long): List<LocalRevisionEntity>
 
+  @Query("UPDATE local_revisions SET lastSeenAt = :scanAt WHERE id IN (:ids)")
+  fun touchRevisions(ids: List<String>, scanAt: Long)
+
   @Upsert
   fun upsertAccount(account: AccountEntity)
 
@@ -532,7 +535,7 @@ interface EngineDao {
     writes: List<PendingDiscoveryWrite>,
   ): DiscoveryWriteCounts {
     upsertSource(source)
-    return recordDiscoveryWrites(writes)
+    return recordDiscoveryWrites(writes, source.id, source.lastScanAt, writes.any { it.job != null })
   }
 
   // A URI points to today's bytes. An older size can never be retried against it.
@@ -558,7 +561,12 @@ interface EngineDao {
   """)
   fun restoreCurrentJobs(sourceId: String, scanAt: Long): Int
 
-  private fun recordDiscoveryWrites(writes: List<PendingDiscoveryWrite>): DiscoveryWriteCounts {
+  private fun recordDiscoveryWrites(
+    writes: List<PendingDiscoveryWrite>,
+    sourceId: String,
+    scanAt: Long?,
+    reconcileJobs: Boolean,
+  ): DiscoveryWriteCounts {
     var revisionsAdded = 0
     var jobsAdded = 0
     for (write in writes) {
@@ -580,11 +588,10 @@ interface EngineDao {
         jobsAdded += 1
       }
     }
-    val scan = writes.firstOrNull { it.job != null }?.revision
-      ?: return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
+    if (!reconcileJobs || scanAt == null) return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
     // Run even on an unchanged scan to repair failures saved by older releases.
-    jobsAdded += restoreCurrentJobs(scan.sourceId, scan.lastSeenAt)
-    val superseded = supersededJobs(scan.sourceId, scan.lastSeenAt)
+    jobsAdded += restoreCurrentJobs(sourceId, scanAt)
+    val superseded = supersededJobs(sourceId, scanAt)
     for (job in superseded) {
       updateJob(job.copy(state = JobState.CANCELLED, retryAt = null, blockerCode = null, lastErrorCode = null))
     }
@@ -598,11 +605,12 @@ interface EngineDao {
   fun recordExistingDiscovery(
     sourceId: String,
     scanAt: Long,
+    reconcileJobs: Boolean,
     buildWrites: (SourceEntity) -> List<PendingDiscoveryWrite>,
   ): DiscoveryWriteCounts? {
-    if (markSourceScanned(sourceId, scanAt) != 1) return null
     val current = source(sourceId) ?: return null
-    return recordDiscoveryWrites(buildWrites(current))
+    markSourceScanned(sourceId, scanAt)
+    return recordDiscoveryWrites(buildWrites(current), sourceId, scanAt, reconcileJobs)
   }
 }
 

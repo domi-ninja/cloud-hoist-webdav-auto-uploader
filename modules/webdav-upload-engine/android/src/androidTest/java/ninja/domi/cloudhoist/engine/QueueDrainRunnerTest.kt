@@ -349,6 +349,42 @@ class QueueDrainRunnerTest {
   }
 
   @Test
+  fun chunkInterruptionKeepsProgressWithoutSchedulingCleanup() {
+    enqueue("large", "large-revision", 10)
+    var stopped = false
+    val cleanup = mutableListOf<String>()
+    val result = runner(
+      isStopped = { stopped },
+      onCancelled = cleanup::add,
+      chunkedDavClient = ChunkedDavClient { _, _, request ->
+        stopped = true
+        assertTrue(request.isCancelled())
+        assertTrue(request.keepChunksOnStop())
+        throw TransferCancelledException(resumeChunks = true)
+      },
+    ).run()
+
+    assertTrue(result.retryWorker)
+    assertFalse(result.continueImmediately)
+    assertTrue(cleanup.isEmpty())
+    assertEquals(0, dao.job("large")?.attemptCount)
+    assertEquals(clock, dao.job("large")?.retryAt)
+  }
+
+  @Test
+  fun disablingThenReenablingDuringAStreamStillCancelsTheAttempt() {
+    enqueue("active", "revision", 10)
+    val result = runner(davClient = DavClient { _, request ->
+      assertFalse(request.isCancelled())
+      TransferCancellation.cancelSource("source")
+      assertTrue(request.isCancelled())
+      assertFalse(request.keepChunksOnStop())
+      throw TransferCancelledException()
+    }).run()
+    assertTrue(result.continueImmediately)
+  }
+
+  @Test
   fun reportsUploadProgressWithStableJobContext() {
     enqueue("job", "revision", 10)
     val progress = mutableListOf<TransferProgress>()
@@ -405,6 +441,8 @@ class QueueDrainRunnerTest {
     requestRescan: () -> Unit = {},
     onAttemptFinished: (String) -> Unit = {},
     isPaused: () -> Boolean = { false },
+    isStopped: () -> Boolean = { false },
+    onCancelled: (String) -> Unit = {},
   ) = QueueDrainRunner(
     dao = dao,
     accountRepository = accountRepository(),
@@ -412,6 +450,8 @@ class QueueDrainRunnerTest {
     chunkedDavClient = chunkedDavClient,
     mimeType = { "image/jpeg" },
     isPaused = isPaused,
+    isStopped = isStopped,
+    onCancelled = onCancelled,
     newId = generateSequence(0) { it + 1 }.iterator().let { ids ->
       { "generated-${ids.next()}" }
     },

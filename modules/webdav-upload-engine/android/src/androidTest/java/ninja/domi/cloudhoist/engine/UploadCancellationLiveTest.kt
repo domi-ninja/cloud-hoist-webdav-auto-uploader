@@ -76,9 +76,23 @@ class UploadCancellationLiveTest {
         }
         // Starting again after cleanup must upload the original bytes, not a partial file.
         val resumed = upload.copy(isCancelled = { false }, onProgress = {})
-        if (chunked) NextcloudChunkUploadClient(store, NextcloudChunkTransport(source), newUploadId = { uploadId })
-          .upload(credential, uploadId, resumed)
-        else NextcloudUploadClient(source).upload(credential, resumed)
+        if (chunked) {
+          val client = NextcloudChunkUploadClient(store, NextcloudChunkTransport(source), newUploadId = { uploadId })
+          // Simulate Android stopping the worker just after the first checkpoint.
+          val interrupted = resumed.copy(
+            isCancelled = { checkpoint?.confirmedChunks?.isNotEmpty() == true },
+            keepChunksOnStop = { true },
+          )
+          assertThrows(TransferCancelledException::class.java) { client.upload(credential, uploadId, interrupted) }
+          val confirmed = checkNotNull(checkpoint)
+          assertEquals(listOf("00001"), confirmed.confirmedChunks)
+          var initialBytes: Long? = null
+          client.upload(credential, uploadId, resumed.copy(onProgress = {
+            if (initialBytes == null) initialBytes = it
+          }))
+          assertEquals(confirmed.chunkSize, initialBytes)
+          assertNull(checkpoint)
+        } else NextcloudUploadClient(source).upload(credential, resumed)
         http.newCall(request(NextcloudDavUrl.file(credential.account, root, fileName)).get().build()).execute().use {
           assertTrue(it.isSuccessful)
           assertArrayEquals(java.security.MessageDigest.getInstance("SHA-256").digest(bytes),

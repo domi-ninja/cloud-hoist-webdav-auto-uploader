@@ -213,7 +213,13 @@ class FileInventoryManager(
         revision.relativePath, revision.mimeType, revision.byteCount, revision.modifiedAt,
         job.id, job.remotePathSegments, job.remoteFileName, job.state, job.completedAt, job.retryAt, job.lastErrorCode)
     }
-    val locals = (currentLocals + failedLocals).groupBy(LocalInventoryView::sourceId)
+    val allLocals = currentLocals + failedLocals
+    val locals = allLocals.groupBy(LocalInventoryView::sourceId)
+    // Index destination owners once instead of rebuilding every other folder for each source.
+    val owners = allLocals.groupBy({ local ->
+      (local.jobRemotePathSegments ?: local.sourceRemotePathSegments) +
+        (local.jobRemoteFileName ?: local.localRelativePath.substringAfterLast('/'))
+    }, LocalInventoryView::sourceId)
     val errors = mutableListOf<InventoryError>()
     val sources = dao.allSources()
     val items = sources.filter { filter.sourceId == null || it.id == filter.sourceId }.flatMap { source ->
@@ -228,13 +234,10 @@ class FileInventoryManager(
       }
       val own = locals[source.id].orEmpty()
       val ownPaths = own.map(::targetRelativePath).toSet()
-      val otherPaths = locals.filterKeys { it != source.id }.values.flatten().map { local ->
-        (local.jobRemotePathSegments ?: local.sourceRemotePathSegments) + (local.jobRemoteFileName ?: local.localRelativePath.substringAfterLast('/'))
-      }.toSet()
       val sharedOwner = sources.firstOrNull { it.remotePathSegments == source.remotePathSegments }?.id
       val visibleRemote = remoteForSource(source, sources, remote).filter { file ->
-        file.relativePath in ownPaths ||
-          (source.remotePathSegments + file.relativePath.split('/')) !in otherPaths && sharedOwner == source.id
+        file.relativePath in ownPaths || (sharedOwner == source.id &&
+          owners[source.remotePathSegments + file.relativePath.split('/')].orEmpty().all { it == source.id })
       }
       reconcileInventory(source, own, visibleRemote)
     }.sortedWith(

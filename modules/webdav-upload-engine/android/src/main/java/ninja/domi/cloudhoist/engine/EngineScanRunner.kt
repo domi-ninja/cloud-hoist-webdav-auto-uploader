@@ -15,6 +15,7 @@ class EngineScanRunner(
   private val scanSource: (String) -> SourceScanResult,
   private val requestQueueDrain: () -> Unit,
   private val hasPendingWork: () -> Boolean = { false },
+  private val isStopped: () -> Boolean = { false },
   private val elapsedRealtimeNanos: () -> Long = System::nanoTime,
   private val runBudgetNanos: Long = TimeUnit.MINUTES.toNanos(8),
 ) {
@@ -28,7 +29,7 @@ class EngineScanRunner(
     var jobsAdded = 0
     try {
       for (source in sources(kind)) {
-        if (elapsedRealtimeNanos() - startedAt >= runBudgetNanos) {
+        if (isStopped() || elapsedRealtimeNanos() - startedAt >= runBudgetNanos) {
           return ScanBatchResult(sourcesScanned, jobsAdded, incomplete = true)
         }
         val result = try {
@@ -47,7 +48,7 @@ class EngineScanRunner(
   }
 
   companion object {
-    fun create(context: Context): EngineScanRunner {
+    fun create(context: Context, isStopped: () -> Boolean): EngineScanRunner {
       val database = EngineRoomDatabase.open(context)
       val dao = database.engineDao()
       val accountRepository = AndroidAccountRepository(context, dao)
@@ -61,6 +62,7 @@ class EngineScanRunner(
       val scheduler = EngineWorkScheduler(context)
       return EngineScanRunner(
         sources = dao::enabledSources,
+        isStopped = isStopped,
         scanSource = manager::scan,
         requestQueueDrain = scheduler::requestQueueDrain,
         hasPendingWork = { dao.pendingWorkCount() > 0 },

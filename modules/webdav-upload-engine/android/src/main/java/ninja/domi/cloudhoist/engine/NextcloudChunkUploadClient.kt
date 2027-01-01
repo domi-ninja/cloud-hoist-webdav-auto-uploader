@@ -55,11 +55,14 @@ class NextcloudChunkUploadClient(
       }
       return null
     }
-    if (request.isCancelled()) throw TransferCancelledException()
-
     return try {
+      if (request.isCancelled()) throw TransferCancelledException()
       uploadChunked(credential, jobId, request, initialPlan, checkpoint)
     } catch (error: Exception) {
+      // Android may stop a worker repeatedly before a large video finishes.
+      if (error is TransferCancelledException && request.keepChunksOnStop()) {
+        throw TransferCancelledException(resumeChunks = true)
+      }
       if (error is TransferCancelledException || !classifyTransferFailure(error).retryable) {
         checkpoints.load(jobId)?.let {
           if (transport.abortBestEffort(credential, it.uploadId, request)) checkpoints.delete(jobId)

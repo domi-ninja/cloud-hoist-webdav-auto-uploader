@@ -9,6 +9,9 @@ data class DiscoveryRecordResult(
   val jobsAdded: Int,
 )
 
+// Matches the unique revision index within a source.
+private data class RevisionKey(val providerId: String, val path: String, val bytes: Long, val modified: Long)
+
 class SourceRevisionRecorder(
   private val dao: EngineDao,
   private val newId: () -> String = { UUID.randomUUID().toString() },
@@ -38,16 +41,28 @@ class SourceRevisionRecorder(
     requireExisting: Boolean = false,
   ): DiscoveryRecordResult {
     val discoveredAt = now()
-    val orderedFiles = files
+    fun writes(current: SourceEntity, added: List<DiscoveredFile>) = added
       .sortedWith(compareBy(DiscoveredFile::modifiedAtEpochSeconds, DiscoveredFile::providerId))
-    val buildWrites = { current: SourceEntity ->
-      orderedFiles.map { file -> pendingWrite(current, file, queueNewRevisions, discoveredAt) }
-    }
+      .map { pendingWrite(current, it, queueNewRevisions, discoveredAt) }
+
     val counts = if (requireExisting) {
-      dao.recordExistingDiscovery(source.id, discoveredAt, buildWrites)
-        ?: throw EngineSourceNotFoundException(source.id)
+      dao.recordExistingDiscovery(source.id, discoveredAt, queueNewRevisions && files.isNotEmpty()) { current ->
+        // The read, presence updates and new jobs share the scan transaction.
+        val previous = current.lastScanAt?.let { dao.currentRevisions(current.id, it) }.orEmpty()
+          .associateBy { RevisionKey(it.providerId, it.relativePath, it.byteCount, it.modifiedAt) }
+        val seen = mutableListOf<String>()
+        val added = files.filter { file ->
+          val key = RevisionKey(file.providerId, file.path(), file.byteCount, file.modifiedAtEpochSeconds)
+          val known = previous[key]
+          if (known != null) seen.add(known.id)
+          known == null
+        }
+        // Leave room for the timestamp under Android's 999 bind parameter limit.
+        seen.chunked(900).forEach { dao.touchRevisions(it, discoveredAt) }
+        writes(current, added)
+      } ?: throw EngineSourceNotFoundException(source.id)
     } else {
-      dao.recordDiscovery(source.copy(lastScanAt = discoveredAt, blockerCode = null), buildWrites(source))
+      dao.recordDiscovery(source.copy(lastScanAt = discoveredAt, blockerCode = null), writes(source, files))
     }
     counts.superseded.forEach(onSuperseded)
     return DiscoveryRecordResult(
@@ -57,13 +72,16 @@ class SourceRevisionRecorder(
     )
   }
 
+  private fun DiscoveredFile.path() =
+    if (relativePathSegments.isEmpty()) fileName else (relativePathSegments + fileName).joinToString("/")
+
   private fun pendingWrite(
     source: SourceEntity,
     file: DiscoveredFile,
     queue: Boolean,
     discoveredAt: Long,
   ): PendingDiscoveryWrite {
-    val relativeFilePath = (file.relativePathSegments + file.fileName).joinToString("/")
+    val relativeFilePath = file.path()
     val revisionId = newId()
     val revision = LocalRevisionEntity(
       id = revisionId,

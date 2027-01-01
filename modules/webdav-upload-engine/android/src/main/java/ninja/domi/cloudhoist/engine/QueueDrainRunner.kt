@@ -35,7 +35,8 @@ class QueueDrainRunner(
   private val retryJitter: () -> Double = Math::random,
   private val maxJobs: Int = DEFAULT_MAX_JOBS,
   private val maxRunMillis: Long = DEFAULT_MAX_RUN_MILLIS,
-  private val onProgress: (TransferProgress) -> Unit = {},
+  private val onProgress: ((TransferProgress) -> Unit)? = null,
+  private val onCompleted: () -> Unit = {},
   private val onFailure: (UploadJobEntity, TransferFailure) -> Unit = { _, _ -> },
   private val onCancelled: (String) -> Unit = {},
   private val requestRescan: () -> Unit = {},
@@ -72,6 +73,12 @@ class QueueDrainRunner(
       val attemptCancelled = TransferCancellation.forAttempt(job.sourceId)
       val attemptId = newId()
       try {
+        // The drain owns the destination lock. Toggles and pauses latch cancellation
+        // without it, so no Room reads are needed in the stream or socket watchdog.
+        val source = dao.source(job.sourceId)
+        val userCancelled = {
+          source?.enabled != true || attemptCancelled() || isPaused() || EngineOperations.destinationRequested
+        }
         val request = DavUploadRequest(
           localUri = revision.localUri,
           remotePathSegments = job.remotePathSegments,
@@ -82,13 +89,14 @@ class QueueDrainRunner(
           createdAtEpochSeconds = revision.createdAt,
           transferId = job.id,
           collisionPolicy = CollisionPolicy.fromValue(
-            dao.source(job.sourceId)?.collisionPolicy ?: CollisionPolicy.REPLACE.value,
+            source?.collisionPolicy ?: CollisionPolicy.REPLACE.value,
           ),
           isCancelled = {
-            attemptCancelled() || isPaused() || isStopped() || dao.source(job.sourceId)?.enabled != true || EngineOperations.held(dao) || elapsed() - startedAt >= maxRunMillis
+            userCancelled() || isStopped() || elapsed() - startedAt >= maxRunMillis
           },
+          keepChunksOnStop = { !userCancelled() },
           onProgress = { uploadedBytes ->
-            onProgress(
+            onProgress?.invoke(
               TransferProgress(
                 jobId = job.id,
                 fileName = job.remoteFileName,
@@ -108,6 +116,8 @@ class QueueDrainRunner(
         check(dao.completeClaim(job.id, claimToken, finishedAt) == 1)
         onAttemptFinished("completed")
         completed += 1
+        // Notification failure must never turn a committed upload into a retry.
+        runCatching { onCompleted() }
       } catch (error: Exception) {
         val failure = classifyTransferFailure(error)
         onAttemptFinished(failure.code)
@@ -118,7 +128,7 @@ class QueueDrainRunner(
         if (error is TransferCancelledException) {
           // Pauses, worker stops, and normal time slices do not consume the retry budget.
           dao.releaseCancelledClaim(job.id, claimToken, finishedAt)
-          onCancelled(job.id)
+          if (!error.resumeChunks) onCancelled(job.id)
           return QueueDrainResult(completed, retryWorker = !isPaused(),
             continueImmediately = !isPaused() && !isStopped())
         }
@@ -179,7 +189,7 @@ class QueueDrainRunner(
     fun create(
       context: Context,
       isStopped: () -> Boolean = { false },
-      onProgress: (TransferProgress) -> Unit = {},
+      onCompleted: () -> Unit = {},
     ): QueueDrainRunner {
       val appContext = context.applicationContext
       val dao = EngineRoomDatabase.open(appContext).engineDao()
@@ -204,7 +214,7 @@ class QueueDrainRunner(
         isPaused = preferences::isPaused,
         isStopped = isStopped,
         canStartNextFile = TransferConstraintChecker(appContext, preferences)::canStartNextFile,
-        onProgress = onProgress,
+        onCompleted = onCompleted,
         onFailure = blockerNotification::show,
         requestRescan = { EngineWorkScheduler(appContext).requestFullScan() },
         onAttemptFinished = diagnosticLog::recordUploadResult,

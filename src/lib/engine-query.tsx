@@ -1,4 +1,5 @@
 import {
+  focusManager,
   QueryClient,
   QueryClientProvider,
   useInfiniteQuery,
@@ -6,6 +7,7 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, type PropsWithChildren } from "react";
+import { AppState } from "react-native";
 
 import webDavUploadEngine, {
   type AccountHealth,
@@ -27,6 +29,14 @@ const accountVerificationKey = ["account-verification"] as const;
 
 function NativeInvalidationBridge() {
   const client = useQueryClient();
+
+  useEffect(function followAndroidVisibility() {
+    const subscription = AppState.addEventListener("change", (state) => {
+      focusManager.setFocused(state === "active");
+    });
+    if (AppState.currentState) focusManager.setFocused(AppState.currentState === "active");
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     const subscription = webDavUploadEngine.addSnapshotInvalidatedListener(

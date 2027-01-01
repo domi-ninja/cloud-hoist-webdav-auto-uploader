@@ -34,6 +34,7 @@ data class DavUploadRequest(
   val collisionPolicy: CollisionPolicy = CollisionPolicy.REPLACE,
   val isCancelled: () -> Boolean = { false },
   val onProgress: (uploadedBytes: Long) -> Unit = {},
+  val keepChunksOnStop: () -> Boolean = { false },
 )
 
 data class DavUploadResult(

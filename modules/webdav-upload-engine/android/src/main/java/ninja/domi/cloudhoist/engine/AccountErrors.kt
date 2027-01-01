@@ -71,5 +71,5 @@ class DavLockedException :
 class DavRateLimitedException(val retryAfterMillis: Long? = null) :
   CodedException("The Nextcloud server asked the upload to wait.")
 
-class TransferCancelledException :
+class TransferCancelledException(val resumeChunks: Boolean = false) :
   CodedException("The upload was stopped before it completed.")

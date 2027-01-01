@@ -619,6 +619,29 @@ class EngineDaoTest {
   }
 
   @Test
+  fun rescanReusesUnchangedRevisionsAcrossBatchesAndTracksChanges() {
+    var id = 0
+    var scan = 100L
+    val recorder = SourceRevisionRecorder(dao, newId = { "scan-${id++}" }, now = { ++scan })
+    val files = List(1001) { discoveredFile("p$it", "$it.jpg", 10, 1) }
+    recorder.record(source(), files, true)
+    val unchanged = recorder.record(source(), files.reversed(), true, requireExisting = true)
+    assertEquals(0, unchanged.jobsAdded)
+    assertEquals(2002, id)
+    assertEquals(1001, dao.localInventory().size)
+
+    val next = files.drop(2) + files.first().copy(byteCount = 20)
+    val result = recorder.record(source(), next, true, requireExisting = true)
+    assertEquals(1, result.jobsAdded)
+    assertEquals(1000, dao.localInventory().size)
+    // A missing file keeps its queued attempt. Only the replaced size is obsolete.
+    assertEquals(1001, dao.pendingWorkCount())
+    assertEquals(1, dao.jobCountInStates(listOf(JobState.CANCELLED)))
+    assertEquals(1, recorder.record(source(), files, true, requireExisting = true).jobsAdded)
+    assertEquals(1001, dao.pendingWorkCount())
+  }
+
+  @Test
   fun sourceManagerQueuesExistingFilesOnFirstCommit() {
     var nextId = 0
     val discovered = discoveredFile("provider", "photo.jpg", 50, 100)
