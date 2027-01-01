@@ -277,7 +277,9 @@ class DestinationChangeTest {
     }).page(0)
     val item = inventory.items.single()
     assertEquals("job-one", item["jobId"])
-    assertEquals("The local file is no longer available.", (item["transfer"] as Map<*, *>)["message"])
+    val explanation = (item["transfer"] as Map<*, *>)["message"] as String
+    assertTrue(explanation.contains("backup folder"))
+    assertEquals(explanation, RoomEngineView(dao, {}).uploadDetail("job-one")!!["errorMessage"])
   }
 
   private class FakeDestinationNetwork : DestinationNetworkClient {

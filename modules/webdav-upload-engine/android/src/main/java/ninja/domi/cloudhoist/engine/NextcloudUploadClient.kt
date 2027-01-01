@@ -13,14 +13,9 @@ import java.util.UUID
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import okhttp3.Credentials
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody
 import okhttp3.Response
-import okio.BufferedSink
-import okio.Buffer
-import okio.source
 
 class NextcloudUploadClient(
   private val contentSource: LocalContentSource,
@@ -34,7 +29,7 @@ class NextcloudUploadClient(
     if (request.isCancelled()) throw TransferCancelledException()
     val remotePath = DavPath.validate(request.remotePathSegments)
     val fileName = DavPath.validateName(request.fileName)
-    if (request.byteCount < 0) throw LocalContentInvalidException()
+    if (request.byteCount < 0) throw LocalFileException(LocalFileProblem.SIZE)
     createParentFolders(credential, remotePath, request.isCancelled)
     if (request.isCancelled()) throw TransferCancelledException()
 
@@ -80,7 +75,7 @@ class NextcloudUploadClient(
     temporaryUrl: okhttp3.HttpUrl,
   ): DavUploadResult {
     val request = authenticatedRequest(credential, temporaryUrl.toString())
-      .put(StreamRequestBody(contentSource, upload))
+      .put(LocalUploadBody(contentSource, upload))
       .apply {
         upload.modifiedAtEpochSeconds.positiveTimestamp()?.let {
           header("X-OC-Mtime", it.toString())
@@ -183,44 +178,13 @@ class NextcloudUploadClient(
   }
 
   private fun CodedException.isDefiniteFailure() =
-    this is LocalContentChangedException ||
+    this is LocalFileException ||
       this is AccountInvalidCredentialsException ||
       this is AccountCertificateException ||
       this is DavPermissionException ||
       this is DavNotFoundException ||
       this is DavInvalidPathException ||
       this is DavQuotaException
-
-  private class StreamRequestBody(
-    private val source: LocalContentSource,
-    private val upload: DavUploadRequest,
-  ) : RequestBody() {
-    override fun contentType() = upload.mimeType?.toMediaTypeOrNull()
-    override fun contentLength() = upload.byteCount
-
-    override fun writeTo(sink: BufferedSink) {
-      val input = source.open(upload.localUri) ?: throw LocalContentMissingException()
-      input.use {
-        val content = it.source()
-        val buffer = Buffer()
-        var transferred = 0L
-        while (true) {
-          if (upload.isCancelled()) throw TransferCancelledException()
-          val read = content.read(buffer, STREAM_BUFFER_BYTES)
-          if (read == -1L) break
-          if (read > upload.byteCount - transferred) throw LocalContentChangedException()
-          sink.write(buffer, read)
-          transferred += read
-          upload.onProgress(transferred)
-        }
-        if (transferred != upload.byteCount) throw LocalContentChangedException()
-      }
-    }
-
-    private companion object {
-      const val STREAM_BUFFER_BYTES = 64L * 1_024
-    }
-  }
 }
 
 internal fun Long?.positiveTimestamp() = this?.takeIf { it > 0 }

@@ -67,11 +67,11 @@ class QueueDrainRunnerTest {
     enqueue("ready", "full", 20)
     var scans = 0
     val result = runner(requestRescan = { scans++ }, davClient = DavClient { _, request ->
-      if (request.transferId == "growing") throw LocalContentChangedException()
+      if (request.transferId == "growing") throw LocalFileException(LocalFileProblem.GREW)
       DavUploadResult(false, false)
     }).run()
     assertEquals(1, scans)
-    assertEquals("local_changed", dao.job("growing")?.lastErrorCode)
+    assertEquals("local_grew", dao.job("growing")?.lastErrorCode)
     assertEquals(1, result.completedJobs)
     assertTrue(result.retryWorker)
   }
@@ -289,18 +289,22 @@ class QueueDrainRunnerTest {
   }
 
   @Test
-  fun missingContentBlocksItsSourceAndStopsNewClaims() {
+  fun oneMissingFileDoesNotReportFolderPermissionLoss() {
     enqueue("missing", "revision-missing", 10, attemptCount = 3)
     enqueue("waiting", "revision-waiting", 20)
     val runner = runner(
-      davClient = DavClient { _, _ -> throw LocalContentMissingException() },
+      davClient = DavClient { _, request ->
+        if (request.transferId == "missing") throw LocalFileException(LocalFileProblem.MISSING)
+        DavUploadResult(false, false)
+      },
     )
 
     runner.run()
 
-    assertEquals("local_missing", dao.source("source")?.blockerCode)
+    assertEquals(null, dao.source("source")?.blockerCode)
+    assertEquals("local_not_found", dao.job("missing")?.lastErrorCode)
     assertEquals(JobState.BLOCKED, dao.job("missing")?.state)
-    assertEquals(JobState.QUEUED, dao.job("waiting")?.state)
+    assertEquals(JobState.COMPLETED, dao.job("waiting")?.state)
   }
 
   @Test

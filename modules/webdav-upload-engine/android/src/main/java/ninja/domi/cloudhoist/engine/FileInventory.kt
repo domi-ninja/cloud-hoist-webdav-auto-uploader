@@ -329,7 +329,7 @@ internal fun reconcileInventory(
         .joinToString("/", prefix = "/"),
       "localUri" to local?.localUri,
       "mimeType" to (local?.mimeType ?: remote?.mimeType),
-      "byteCount" to (local?.byteCount ?: remote?.byteCount),
+      "byteCount" to (local?.byteCount ?: remote?.byteCount)?.takeIf { it >= 0 },
       "modifiedAt" to modifiedAt?.let { Instant.ofEpochMilli(it).toString() },
       "presence" to when {
         local != null && remote != null -> "both"
@@ -361,13 +361,13 @@ private fun transferMap(local: LocalInventoryView): Map<String, Any?> = when (lo
   JobState.RETRY_WAIT -> mapOf(
     "status" to "failed",
     "code" to (local.jobLastErrorCode ?: "retry_wait"),
-    "message" to uploadFailureMessage(local.jobLastErrorCode ?: "retry_wait"),
+    "message" to uploadFailureMessage(local.jobLastErrorCode ?: "retry_wait", local.byteCount),
     "retryable" to true,
   )
   else -> mapOf(
     "status" to "failed",
     "code" to (local.jobLastErrorCode ?: local.jobState ?: "blocked"),
-    "message" to uploadFailureMessage(local.jobLastErrorCode ?: local.jobState ?: "blocked"),
+    "message" to uploadFailureMessage(local.jobLastErrorCode ?: local.jobState ?: "blocked", local.byteCount),
     "retryable" to false,
   )
 }

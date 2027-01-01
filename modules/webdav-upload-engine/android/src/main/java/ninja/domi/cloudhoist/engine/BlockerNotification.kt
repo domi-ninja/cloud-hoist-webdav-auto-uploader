@@ -36,10 +36,12 @@ class BlockerNotification(context: Context) {
       intent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
+    val message = blockerNotificationMessage(failure.code)
     val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.stat_notify_error)
       .setContentTitle("Upload failed: ${safeTransferFileName(job.remoteFileName)}")
-      .setContentText(blockerNotificationMessage(failure.code))
+      .setContentText(message)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(message))
       .setContentIntent(contentIntent)
       .setAutoCancel(true)
       .setOnlyAlertOnce(true)
@@ -63,7 +65,6 @@ internal fun blockerNotificationMessage(code: String) = when (code) {
   "invalid_credentials" -> "Reconnect your Nextcloud account."
   "certificate" -> "Check the Nextcloud server certificate."
   "remote_permission", "remote_missing" -> "Repair the upload destination."
-  "local_missing" -> "Restore access to the local source."
   "quota" -> "Nextcloud storage is full."
-  else -> "Open this file to review why the upload failed."
+  else -> localFailureMessage(code) ?: "Open this file to review why the upload failed."
 }

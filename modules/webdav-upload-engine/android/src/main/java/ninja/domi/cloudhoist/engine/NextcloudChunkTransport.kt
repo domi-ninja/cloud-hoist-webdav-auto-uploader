@@ -9,14 +9,11 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import okhttp3.Credentials
 import okhttp3.HttpUrl
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.Response
-import okio.Buffer
 import okio.BufferedSink
-import okio.source
 import org.w3c.dom.Element
 
 /** The stateless HTTP half of Nextcloud chunked-upload v2. */
@@ -108,7 +105,7 @@ class NextcloudChunkTransport(
     val networkRequest = authenticatedRequest(
       credential,
       NextcloudDavUrl.uploadChunk(credential.account, uploadId, chunk.name),
-    ).put(ChunkRequestBody(contentSource, request, chunk))
+    ).put(LocalUploadBody(contentSource, request, chunk))
       .header("Destination", destination.toString())
       .header("OC-Total-Length", request.byteCount.toString())
       .build()
@@ -270,49 +267,6 @@ class NextcloudChunkTransport(
     throw AccountNetworkException()
   }
 
-  private class ChunkRequestBody(
-    private val source: LocalContentSource,
-    private val upload: DavUploadRequest,
-    private val chunk: UploadChunk,
-  ) : RequestBody() {
-    override fun contentType() = upload.mimeType?.toMediaTypeOrNull()
-    override fun contentLength() = chunk.byteCount
-
-    override fun writeTo(sink: BufferedSink) {
-      val input = source.open(upload.localUri) ?: throw LocalContentMissingException()
-      input.use {
-        var skipped = 0L
-        while (skipped < chunk.offset) {
-          if (upload.isCancelled()) throw TransferCancelledException()
-          val step = it.skip(chunk.offset - skipped)
-          if (step > 0) {
-            skipped += step
-          } else if (it.read() == -1) {
-            throw LocalContentChangedException()
-          } else {
-            skipped += 1
-          }
-        }
-
-        val content = it.source()
-        val buffer = Buffer()
-        var remaining = chunk.byteCount
-        while (remaining > 0) {
-          if (upload.isCancelled()) throw TransferCancelledException()
-          val read = content.read(buffer, minOf(STREAM_BUFFER_BYTES, remaining))
-          if (read == -1L) throw LocalContentChangedException()
-          sink.write(buffer, read)
-          remaining -= read
-          upload.onProgress(chunk.offset + chunk.byteCount - remaining)
-        }
-        // A growing file would otherwise be finalized as a successful prefix.
-        if (chunk.offset + chunk.byteCount == upload.byteCount && it.read() != -1) {
-          throw LocalContentChangedException()
-        }
-      }
-    }
-  }
-
   private object ChunkListing {
     fun decode(xml: String): Set<String> {
       if (xml.isBlank()) throw AccountUnsupportedResponseException()
@@ -338,6 +292,5 @@ class NextcloudChunkTransport(
       override fun contentLength() = 0L
       override fun writeTo(sink: BufferedSink) = Unit
     }
-    const val STREAM_BUFFER_BYTES = 64L * 1_024
   }
 }

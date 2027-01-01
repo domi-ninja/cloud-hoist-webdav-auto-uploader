@@ -176,22 +176,33 @@ class NextcloudUploadClientTest {
   }
 
   @Test
-  fun missingLocalContentHasADistinctFailure() {
-    val client = NextcloudUploadClient(
-      contentSource = LocalContentSource { null },
-      httpClient = OkHttpClient.Builder().addInterceptor { chain ->
-        if (chain.request().method == "MKCOL") response(chain.request(), 405)
-        else {
-          chain.request().body?.writeTo(Buffer())
-          response(chain.request(), 201)
-        }
-      }.build(),
-      uploadId = { "missing" },
-    )
-
-    assertThrows(LocalContentMissingException::class.java) {
-      client.upload(CREDENTIAL, UPLOAD)
+  fun distinguishesFileAccessAndReadFailuresFromNetworkFailures() {
+    val transport = OkHttpClient.Builder().addInterceptor { chain ->
+      val request = chain.request()
+      request.body?.writeTo(Buffer())
+      response(request, 201)
+    }.build()
+    fun checkFailure(expected: String, upload: DavUploadRequest = UPLOAD, source: LocalContentSource) {
+      val error = assertThrows(LocalFileException::class.java) {
+        NextcloudUploadClient(source, transport).upload(CREDENTIAL, upload)
+      }
+      val code = classifyTransferFailure(error).code
+      assertEquals(expected, code)
+      assertEquals(uploadFailureMessage(code), blockerNotificationMessage(code))
+      assertFalse(uploadFailureMessage(code).contains("private"))
     }
+    checkFailure("local_open") { null }
+    checkFailure("local_not_found") { throw java.io.FileNotFoundException("private") }
+    checkFailure("local_access") { throw SecurityException("private") }
+    checkFailure("local_size", UPLOAD.copy(byteCount = -1)) { error("Should not open") }
+    checkFailure("local_short") { ByteArrayInputStream(ByteArray(1)) }
+    checkFailure("local_read") {
+      object : InputStream() {
+        override fun read(): Int = throw java.io.IOException("private")
+      }
+    }
+    val client = client { throw java.io.IOException("socket") }
+    assertThrows(AccountNetworkException::class.java) { client.upload(CREDENTIAL, UPLOAD) }
   }
 
   @Test

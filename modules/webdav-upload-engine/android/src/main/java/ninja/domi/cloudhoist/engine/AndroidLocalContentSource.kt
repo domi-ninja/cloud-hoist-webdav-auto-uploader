@@ -8,7 +8,7 @@ class AndroidLocalContentSource(
 ) : LocalContentSource {
   override fun open(uri: String) = try {
     contentResolver.openInputStream(Uri.parse(uri))
-  } catch (_: Exception) {
+  } catch (_: IllegalArgumentException) {
     null
   }
 }

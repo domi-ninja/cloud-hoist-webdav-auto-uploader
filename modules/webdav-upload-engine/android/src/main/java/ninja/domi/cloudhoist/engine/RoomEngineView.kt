@@ -172,7 +172,7 @@ class RoomEngineView(
     return mapOf(
       "jobId" to job.id, "sourceId" to job.sourceId,
       "fileName" to job.remoteFileName, "sourceName" to source?.name,
-      "localUri" to revision?.localUri, "byteCount" to (revision?.byteCount ?: 0),
+      "localUri" to revision?.localUri, "byteCount" to revision?.byteCount?.takeIf { it >= 0 },
       "mimeType" to revision?.mimeType,
       "relativePath" to source?.let {
         if (remoteSegments.take(it.remotePathSegments.size) == it.remotePathSegments)
@@ -182,7 +182,7 @@ class RoomEngineView(
       "remotePath" to (job.remotePathSegments + job.remoteFileName).joinToString("/", prefix = "/"),
       "state" to job.state, "attemptCount" to job.attemptCount,
       "errorCode" to job.lastErrorCode,
-      "errorMessage" to job.lastErrorCode?.let(::uploadFailureMessage),
+      "errorMessage" to job.lastErrorCode?.let { uploadFailureMessage(it, revision?.byteCount) },
     )
   }
 
@@ -234,7 +234,7 @@ class RoomEngineView(
           "kind" to "job",
           "jobId" to job.id,
           "code" to code,
-          "message" to uploadFailureMessage(code),
+          "message" to uploadFailureMessage(code, job.byteCount),
         ),
       )
     }
@@ -244,7 +244,7 @@ class RoomEngineView(
     "id" to job.id,
     "sourceId" to job.sourceId,
     "fileName" to job.remoteFileName,
-    "byteCount" to job.byteCount,
+    "byteCount" to job.byteCount.takeIf { it >= 0 },
     "state" to when (job.state) {
       JobState.QUEUED -> mapOf("status" to "queued")
       JobState.RUNNING -> mapOf(
@@ -274,7 +274,7 @@ class RoomEngineView(
     "message" to if (attempt.resultCode == "completed") {
       "Upload completed."
     } else {
-      "Upload ${attempt.resultCode ?: "started"}."
+      attempt.resultCode?.let { localFailureMessage(it) } ?: "Upload ${attempt.resultCode ?: "started"}."
     },
     "occurredAt" to instant(attempt.finishedAt ?: attempt.startedAt),
   )
@@ -290,7 +290,7 @@ class RoomEngineView(
       "state" to "uploading",
       "jobId" to running.id,
       "bytesSent" to confirmedBytes(running),
-      "totalBytes" to running.byteCount,
+      "totalBytes" to running.byteCount.coerceAtLeast(0),
     )
     scheduler.workerState == "scanning" &&
       scheduler.workerScope != null &&
@@ -322,7 +322,7 @@ class RoomEngineView(
   }
 
   private fun confirmedBytes(job: UploadJobView): Long = minOf(
-    job.byteCount,
+    job.byteCount.coerceAtLeast(0),
     (job.chunkSize ?: 0L) * (job.confirmedChunks?.size ?: 0),
   )
 
@@ -336,15 +336,13 @@ class RoomEngineView(
   }
 }
 
-internal fun uploadFailureMessage(code: String) = when (code) {
+internal fun uploadFailureMessage(code: String, expectedBytes: Long? = null) =
+  localFailureMessage(code, expectedBytes) ?: when (code) {
     "invalid_credentials" -> "Reconnect the Nextcloud account."
     "certificate" -> "Check the server certificate."
     "remote_permission" -> "Nextcloud denied access to the destination."
     "remote_missing" -> "The remote destination no longer exists."
     "quota" -> "Nextcloud storage is full."
-    "local_missing" -> "The local file is no longer available."
-    "local_changed" -> "The file size changed. Scan again when the download or recording finishes."
-    "local_invalid" -> "The local file cannot be uploaded."
     "dns" -> "The Nextcloud server address could not be found."
     "timeout" -> "The Nextcloud server did not respond in time."
     "connection_refused" -> "The Nextcloud server refused the connection."

@@ -92,10 +92,10 @@ class AndroidDirectUploadTest {
       uri.toString(), listOf("Auto Upload", "nested #"), "Download + video (1).webm",
       0, "video/webm", null, null,
     )
-    val error = org.junit.Assert.assertThrows(LocalContentChangedException::class.java) {
+    val error = org.junit.Assert.assertThrows(LocalFileException::class.java) {
       client.upload(credential(), request)
     }
-    assertEquals("local_changed", classifyTransferFailure(error).code)
+    assertEquals("local_grew", classifyTransferFailure(error).code)
   }
 
   private fun insertFixture(name: String, bytes: ByteArray): Uri {

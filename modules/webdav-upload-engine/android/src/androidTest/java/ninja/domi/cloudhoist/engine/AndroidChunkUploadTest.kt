@@ -63,6 +63,24 @@ class AndroidChunkUploadTest {
   }
 
   @Test
+  fun earlyEofReportsTheExpectedSizeAndHowToRecover() {
+    val uri = insertFixture("short-${System.nanoTime()}.bin", ByteArray(131_113))
+    val transport = NextcloudChunkTransport(AndroidLocalContentSource(context.contentResolver))
+    val upload = request(uri, CHUNK_THRESHOLD_BYTES)
+    val chunk = checkNotNull(chunkPlan(upload.byteCount, true, null)).chunks.first()
+    val failure = org.junit.Assert.assertThrows(LocalFileException::class.java) {
+      transport.uploadChunk(credential(), "truncated", upload, chunk)
+    }
+
+    val code = classifyTransferFailure(failure).code
+    assertEquals("local_short", code)
+    val message = uploadFailureMessage(code, upload.byteCount)
+    assertTrue(message.contains(java.text.NumberFormat.getIntegerInstance().format(upload.byteCount)))
+    assertTrue(message.contains("scan again"))
+    assertEquals(message, uploadFailureMessage("local_invalid", upload.byteCount))
+  }
+
+  @Test
   fun resumesARealContentUriAndFinalizesTheExactBytes() {
     val bytes = ByteArray((CHUNK_THRESHOLD_BYTES + 257).toInt()) { index ->
       (index * 31 + index / 251).toByte()

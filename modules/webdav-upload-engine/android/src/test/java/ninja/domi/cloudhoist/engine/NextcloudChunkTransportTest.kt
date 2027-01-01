@@ -67,9 +67,10 @@ class NextcloudChunkTransportTest {
     for (difference in listOf(-1L, 1L)) {
       val changed = UPLOAD.copy(byteCount = UPLOAD.byteCount + difference)
       val last = UploadChunk(2, "00002", DEFAULT_CHUNK_BYTES, changed.byteCount - DEFAULT_CHUNK_BYTES)
-      org.junit.Assert.assertThrows(LocalContentChangedException::class.java) {
+      val error = org.junit.Assert.assertThrows(LocalFileException::class.java) {
         transport.uploadChunk(CREDENTIAL, "changed", changed, last)
       }
+      assertEquals(if (difference > 0) "local_short" else "local_grew", classifyTransferFailure(error).code)
     }
   }
 

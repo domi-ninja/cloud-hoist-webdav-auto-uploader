@@ -71,14 +71,5 @@ class DavLockedException :
 class DavRateLimitedException(val retryAfterMillis: Long? = null) :
   CodedException("The Nextcloud server asked the upload to wait.")
 
-class LocalContentMissingException :
-  CodedException("The local file can no longer be opened.")
-
-class LocalContentChangedException :
-  CodedException("The local file size changed during upload.")
-
-class LocalContentInvalidException :
-  CodedException("The local file metadata is invalid.")
-
 class TransferCancelledException :
   CodedException("The upload was stopped before it completed.")

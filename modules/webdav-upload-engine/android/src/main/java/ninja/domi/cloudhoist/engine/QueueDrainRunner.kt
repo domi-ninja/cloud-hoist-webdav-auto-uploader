@@ -122,7 +122,7 @@ class QueueDrainRunner(
           return QueueDrainResult(completed, retryWorker = !isPaused(),
             continueImmediately = !isPaused() && !isStopped())
         }
-        if (error is LocalContentChangedException) requestRescan()
+        if (error is LocalFileException && error.problem.rescan) requestRescan()
         if (job.attemptCount < MAX_UPLOAD_ATTEMPTS) {
           dao.retryClaim(
             job.id,
@@ -134,7 +134,7 @@ class QueueDrainRunner(
             ),
             failure.code,
           )
-          if (error is LocalContentChangedException) continue
+          if (error is LocalFileException) continue
           return QueueDrainResult(completed, retryWorker = true)
         }
         when (failure.scope) {
@@ -237,9 +237,7 @@ fun classifyTransferFailure(error: Exception): TransferFailure = when (error) {
   is DavNotFoundException -> TransferFailure("remote_missing", false, BlockerScope.SOURCE)
   is DavInvalidPathException -> TransferFailure("invalid_path", false, BlockerScope.JOB)
   is DavQuotaException -> TransferFailure("quota", false, BlockerScope.JOB)
-  is LocalContentMissingException -> TransferFailure("local_missing", false, BlockerScope.SOURCE)
-  is LocalContentChangedException -> TransferFailure("local_changed", false, BlockerScope.JOB)
-  is LocalContentInvalidException -> TransferFailure("local_invalid", false, BlockerScope.JOB)
+  is LocalFileException -> TransferFailure(error.problem.code, false, BlockerScope.JOB)
   is TransferCancelledException -> TransferFailure("cancelled", true)
   is DavRateLimitedException -> TransferFailure(
     "rate_limited",

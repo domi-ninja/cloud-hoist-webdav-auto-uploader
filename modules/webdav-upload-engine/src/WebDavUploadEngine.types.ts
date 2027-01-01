@@ -83,7 +83,7 @@ export const uploadJobSchema = z.object({
   id: z.string().min(1),
   sourceId: z.string().min(1),
   fileName: z.string().min(1),
-  byteCount: z.number().int().nonnegative(),
+  byteCount: z.number().int().nonnegative().nullable(),
   state: jobStateSchema,
 });
 
@@ -197,7 +197,7 @@ export const fileInventoryPageSchema = z.object({
 
 export const uploadDetailSchema = z.object({
   jobId: z.string(), sourceId: z.string(), fileName: z.string(), sourceName: z.string().nullable(),
-  localUri: z.string().nullable(), byteCount: z.number().nonnegative(), remotePath: z.string(),
+  localUri: z.string().nullable(), byteCount: z.number().nonnegative().nullable(), remotePath: z.string(),
   mimeType: z.string().nullable(), relativePath: z.string().nullable(), uploadedAt: z.string().datetime().nullable(),
   state: z.enum(["queued", "running", "retry_wait", "blocked", "completed", "cancelled"]),
   attemptCount: z.number().int().nonnegative(), errorCode: z.string().nullable(), errorMessage: z.string().nullable(),

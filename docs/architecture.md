@@ -57,7 +57,7 @@ The journal records the selected filename and duplicate destination version befo
 
 Source paths, current jobs, the root, and completion commit together. That commit releases the upload hold even if the screen closes before acknowledging completion. Old chunk checkpoints are discarded when jobs change destinations.
 
-Upload errors appear on the file row and its detail screen, including failures whose local file disappeared. DAV listing errors appear on the affected backup card. Picker and save errors remain visible in the backup editor.
+Status and file details distinguish a missing file, denied access, an unreadable file and a size mismatch. A short read shows the expected byte count when available. Android notifications use the same explanations without exposing raw storage errors. A single unreadable file keeps its own retry history and lets other files in the folder continue. DAV listing errors appear on the affected backup card. Picker and save errors remain visible in the backup editor.
 
 ## Application distribution
 

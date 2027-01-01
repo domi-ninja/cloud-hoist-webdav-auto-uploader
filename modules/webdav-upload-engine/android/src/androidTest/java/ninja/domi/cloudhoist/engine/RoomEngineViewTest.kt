@@ -37,6 +37,17 @@ class RoomEngineViewTest {
   }
 
   @Test
+  fun legacySizeErrorsExplainTheFailureWithoutSendingNegativeSizesToTheUi() {
+    enqueue("invalid", JobState.BLOCKED, 1, -1, error = "local_invalid")
+    enqueue("short", JobState.BLOCKED, 2, CHUNK_THRESHOLD_BYTES, error = "local_invalid")
+    val engine = RoomEngineView(dao, {})
+    val invalid = engine.uploadDetail("invalid")!!
+    assertNull(invalid["byteCount"])
+    assertEquals(LocalFileProblem.SIZE.message, invalid["errorMessage"])
+    assertEquals(uploadFailureMessage("local_short", CHUNK_THRESHOLD_BYTES), engine.uploadDetail("short")!!["errorMessage"])
+  }
+
+  @Test
   fun snapshotReflectsRealQueueSourcesBlockersAndChunkProgress() {
     enqueue("queued", JobState.QUEUED, 10, 10)
     enqueue("running", JobState.RUNNING, 20, 25)
