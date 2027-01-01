@@ -68,7 +68,7 @@ class WebDavUploadEngineModule : Module() {
     val context = appContext.reactContext ?: throw AccountStorageException()
     SourceDiscoveryManager(
       accountRepository = accountRepository,
-      recorder = SourceRevisionRecorder(engineDatabase.engineDao()),
+      recorder = SourceRevisionRecorder.create(context, engineDatabase.engineDao()),
       mediaDiscovery = AndroidMediaStoreDiscovery(context),
       documentTreeDiscovery = DocumentTreeDiscovery(documentTreeGateway),
     )

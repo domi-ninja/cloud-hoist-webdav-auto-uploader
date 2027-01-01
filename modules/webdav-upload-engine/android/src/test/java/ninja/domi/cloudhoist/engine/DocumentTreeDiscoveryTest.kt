@@ -23,6 +23,15 @@ class DocumentTreeDiscoveryTest {
   }
 
   @Test
+  fun skipsEmptyVideoPlaceholdersButKeepsEmptyDocuments() {
+    val gateway = FakeDocumentTreeGateway("root" to listOf(
+      file("video", "download.webm", size = 0).copy(mimeType = "video/webm"),
+      file("text", "empty.txt", size = 0),
+    ))
+    assertEquals(listOf("empty.txt"), DocumentTreeDiscovery(gateway).discover(TREE_URI).map { it.fileName })
+  }
+
+  @Test
   fun includesDotfilesButSkipsNomedia() {
     val gateway = FakeDocumentTreeGateway(
       "root" to listOf(

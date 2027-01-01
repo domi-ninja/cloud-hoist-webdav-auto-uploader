@@ -62,6 +62,21 @@ class QueueDrainRunnerTest {
   }
 
   @Test
+  fun changedFileRequestsDiscoveryAndLetsOtherUploadsContinue() {
+    enqueue("growing", "partial", 10)
+    enqueue("ready", "full", 20)
+    var scans = 0
+    val result = runner(requestRescan = { scans++ }, davClient = DavClient { _, request ->
+      if (request.transferId == "growing") throw LocalContentChangedException()
+      DavUploadResult(false, false)
+    }).run()
+    assertEquals(1, scans)
+    assertEquals("local_changed", dao.job("growing")?.lastErrorCode)
+    assertEquals(1, result.completedJobs)
+    assertTrue(result.retryWorker)
+  }
+
+  @Test
   fun transientFailureReturnsTheClaimToRetryWait() {
     enqueue("job", "revision", 10)
     val runner = runner(
@@ -383,6 +398,7 @@ class QueueDrainRunnerTest {
     onProgress: (TransferProgress) -> Unit = {},
     canStartNextFile: () -> Boolean = { true },
     onFailure: (UploadJobEntity, TransferFailure) -> Unit = { _, _ -> },
+    requestRescan: () -> Unit = {},
     onAttemptFinished: (String) -> Unit = {},
     isPaused: () -> Boolean = { false },
   ) = QueueDrainRunner(
@@ -403,6 +419,7 @@ class QueueDrainRunnerTest {
     onProgress = onProgress,
     canStartNextFile = canStartNextFile,
     onFailure = onFailure,
+    requestRescan = requestRescan,
     onAttemptFinished = onAttemptFinished,
   )
 

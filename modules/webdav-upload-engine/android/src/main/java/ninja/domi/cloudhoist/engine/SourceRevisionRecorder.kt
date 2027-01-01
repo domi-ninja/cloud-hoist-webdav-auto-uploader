@@ -1,5 +1,6 @@
 package ninja.domi.cloudhoist.engine
 
+import android.content.Context
 import java.util.UUID
 
 data class DiscoveryRecordResult(
@@ -12,7 +13,15 @@ class SourceRevisionRecorder(
   private val dao: EngineDao,
   private val newId: () -> String = { UUID.randomUUID().toString() },
   private val now: () -> Long = System::currentTimeMillis,
+  private val onSuperseded: (UploadJobEntity) -> Unit = {},
 ) {
+  companion object {
+    fun create(context: Context, dao: EngineDao) = SourceRevisionRecorder(dao, onSuperseded = { job ->
+      if (job.state == JobState.BLOCKED) BlockerNotification(context).dismiss(job.id)
+      if (job.attemptCount > 0) TransferCleanupWorker.enqueue(context, job.id)
+    })
+  }
+
   fun requireAvailable() = EngineOperations.requireAvailable(dao)
 
   fun source(sourceId: String): SourceEntity? = dao.source(sourceId)
@@ -40,6 +49,7 @@ class SourceRevisionRecorder(
     } else {
       dao.recordDiscovery(source.copy(lastScanAt = discoveredAt, blockerCode = null), buildWrites(source))
     }
+    counts.superseded.forEach(onSuperseded)
     return DiscoveryRecordResult(
       preview = files.toSourcePreview(permissionAccess),
       revisionsAdded = counts.revisionsAdded,

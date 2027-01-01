@@ -288,7 +288,7 @@ class NextcloudChunkTransport(
           if (step > 0) {
             skipped += step
           } else if (it.read() == -1) {
-            throw LocalContentInvalidException()
+            throw LocalContentChangedException()
           } else {
             skipped += 1
           }
@@ -300,10 +300,14 @@ class NextcloudChunkTransport(
         while (remaining > 0) {
           if (upload.isCancelled()) throw TransferCancelledException()
           val read = content.read(buffer, minOf(STREAM_BUFFER_BYTES, remaining))
-          if (read == -1L) throw LocalContentInvalidException()
+          if (read == -1L) throw LocalContentChangedException()
           sink.write(buffer, read)
           remaining -= read
           upload.onProgress(chunk.offset + chunk.byteCount - remaining)
+        }
+        // A growing file would otherwise be finalized as a successful prefix.
+        if (chunk.offset + chunk.byteCount == upload.byteCount && it.read() != -1) {
+          throw LocalContentChangedException()
         }
       }
     }

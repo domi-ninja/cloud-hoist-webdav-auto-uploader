@@ -39,6 +39,8 @@ class DocumentTreeDiscovery(
           continue
         }
 
+        // Downloaders can expose an empty media file before writing its contents.
+        if (node.byteCount == 0L && node.mimeType?.substringBefore('/') in setOf("video", "audio", "image")) continue
         files += DiscoveredFile(
           providerId = node.providerId,
           localUri = node.localUri,

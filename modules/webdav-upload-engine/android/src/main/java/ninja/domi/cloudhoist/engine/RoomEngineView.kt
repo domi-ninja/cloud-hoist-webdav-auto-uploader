@@ -343,6 +343,7 @@ internal fun uploadFailureMessage(code: String) = when (code) {
     "remote_missing" -> "The remote destination no longer exists."
     "quota" -> "Nextcloud storage is full."
     "local_missing" -> "The local file is no longer available."
+    "local_changed" -> "The file size changed. Scan again when the download or recording finishes."
     "local_invalid" -> "The local file cannot be uploaded."
     "dns" -> "The Nextcloud server address could not be found."
     "timeout" -> "The Nextcloud server did not respond in time."

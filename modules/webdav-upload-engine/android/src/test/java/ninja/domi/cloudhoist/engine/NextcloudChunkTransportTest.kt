@@ -59,6 +59,21 @@ class NextcloudChunkTransportTest {
   }
 
   @Test
+  fun refusesToFinishAChunkedUploadWhenTheFileGrowsOrShrinks() {
+    val transport = transport { request ->
+      request.body!!.writeTo(blackholeSink().buffer())
+      response(request, 201)
+    }
+    for (difference in listOf(-1L, 1L)) {
+      val changed = UPLOAD.copy(byteCount = UPLOAD.byteCount + difference)
+      val last = UploadChunk(2, "00002", DEFAULT_CHUNK_BYTES, changed.byteCount - DEFAULT_CHUNK_BYTES)
+      org.junit.Assert.assertThrows(LocalContentChangedException::class.java) {
+        transport.uploadChunk(CREDENTIAL, "changed", changed, last)
+      }
+    }
+  }
+
+  @Test
   fun keepBothFinalizationRetriesWithANumericSuffix() {
     val finalMoves = mutableListOf<Captured>()
     val transport = transport { request ->

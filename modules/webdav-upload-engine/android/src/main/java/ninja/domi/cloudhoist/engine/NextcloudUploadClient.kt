@@ -183,7 +183,8 @@ class NextcloudUploadClient(
   }
 
   private fun CodedException.isDefiniteFailure() =
-    this is AccountInvalidCredentialsException ||
+    this is LocalContentChangedException ||
+      this is AccountInvalidCredentialsException ||
       this is AccountCertificateException ||
       this is DavPermissionException ||
       this is DavNotFoundException ||
@@ -207,10 +208,12 @@ class NextcloudUploadClient(
           if (upload.isCancelled()) throw TransferCancelledException()
           val read = content.read(buffer, STREAM_BUFFER_BYTES)
           if (read == -1L) break
+          if (read > upload.byteCount - transferred) throw LocalContentChangedException()
           sink.write(buffer, read)
           transferred += read
           upload.onProgress(transferred)
         }
+        if (transferred != upload.byteCount) throw LocalContentChangedException()
       }
     }
 

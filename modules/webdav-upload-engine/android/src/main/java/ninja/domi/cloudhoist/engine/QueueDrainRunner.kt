@@ -38,6 +38,7 @@ class QueueDrainRunner(
   private val onProgress: (TransferProgress) -> Unit = {},
   private val onFailure: (UploadJobEntity, TransferFailure) -> Unit = { _, _ -> },
   private val onCancelled: (String) -> Unit = {},
+  private val requestRescan: () -> Unit = {},
   private val onAttemptFinished: (String) -> Unit = {},
 ) {
   fun run(): QueueDrainResult = EngineOperations.lock.withLock {
@@ -121,6 +122,7 @@ class QueueDrainRunner(
           return QueueDrainResult(completed, retryWorker = !isPaused(),
             continueImmediately = !isPaused() && !isStopped())
         }
+        if (error is LocalContentChangedException) requestRescan()
         if (job.attemptCount < MAX_UPLOAD_ATTEMPTS) {
           dao.retryClaim(
             job.id,
@@ -132,6 +134,7 @@ class QueueDrainRunner(
             ),
             failure.code,
           )
+          if (error is LocalContentChangedException) continue
           return QueueDrainResult(completed, retryWorker = true)
         }
         when (failure.scope) {
@@ -203,6 +206,7 @@ class QueueDrainRunner(
         canStartNextFile = TransferConstraintChecker(appContext, preferences)::canStartNextFile,
         onProgress = onProgress,
         onFailure = blockerNotification::show,
+        requestRescan = { EngineWorkScheduler(appContext).requestFullScan() },
         onAttemptFinished = diagnosticLog::recordUploadResult,
         onCancelled = { TransferCleanupWorker.enqueue(appContext, it) },
       )
@@ -234,6 +238,7 @@ fun classifyTransferFailure(error: Exception): TransferFailure = when (error) {
   is DavInvalidPathException -> TransferFailure("invalid_path", false, BlockerScope.JOB)
   is DavQuotaException -> TransferFailure("quota", false, BlockerScope.JOB)
   is LocalContentMissingException -> TransferFailure("local_missing", false, BlockerScope.SOURCE)
+  is LocalContentChangedException -> TransferFailure("local_changed", false, BlockerScope.JOB)
   is LocalContentInvalidException -> TransferFailure("local_invalid", false, BlockerScope.JOB)
   is TransferCancelledException -> TransferFailure("cancelled", true)
   is DavRateLimitedException -> TransferFailure(

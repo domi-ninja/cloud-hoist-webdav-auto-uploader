@@ -74,6 +74,9 @@ class DavRateLimitedException(val retryAfterMillis: Long? = null) :
 class LocalContentMissingException :
   CodedException("The local file can no longer be opened.")
 
+class LocalContentChangedException :
+  CodedException("The local file size changed during upload.")
+
 class LocalContentInvalidException :
   CodedException("The local file metadata is invalid.")
 

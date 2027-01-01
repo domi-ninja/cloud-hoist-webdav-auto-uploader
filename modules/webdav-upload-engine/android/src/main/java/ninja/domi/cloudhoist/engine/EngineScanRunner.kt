@@ -54,7 +54,7 @@ class EngineScanRunner(
       val documentGateway = AndroidDocumentTreeGateway(context)
       val manager = SourceDiscoveryManager(
         accountRepository = accountRepository,
-        recorder = SourceRevisionRecorder(dao),
+        recorder = SourceRevisionRecorder.create(context, dao),
         mediaDiscovery = AndroidMediaStoreDiscovery(context),
         documentTreeDiscovery = DocumentTreeDiscovery(documentGateway),
       )

@@ -84,6 +84,20 @@ class AndroidDirectUploadTest {
     assertTrue(result.creationTimeAccepted)
   }
 
+  @Test
+  fun aGrowingFileFailsLocallyInsteadOfReportingANetworkOutage() {
+    val uri = insertFixture("growing-${System.nanoTime()}.bin", ByteArray(131_113))
+    val client = NextcloudUploadClient(AndroidLocalContentSource(context.contentResolver))
+    val request = DavUploadRequest(
+      uri.toString(), listOf("Auto Upload", "nested #"), "Download + video (1).webm",
+      0, "video/webm", null, null,
+    )
+    val error = org.junit.Assert.assertThrows(LocalContentChangedException::class.java) {
+      client.upload(credential(), request)
+    }
+    assertEquals("local_changed", classifyTransferFailure(error).code)
+  }
+
   private fun insertFixture(name: String, bytes: ByteArray): Uri {
     val uri = checkNotNull(
       context.contentResolver.insert(

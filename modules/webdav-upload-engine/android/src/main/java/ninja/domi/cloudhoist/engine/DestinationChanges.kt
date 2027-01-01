@@ -303,7 +303,8 @@ class DestinationChangeManager(
             val relative = if (job.remotePathSegments.under(route.from)) job.remotePathSegments.drop(route.from.size)
               else dao.revision(job.revisionId)?.relativePath?.split('/')?.dropLast(1).orEmpty()
             val path = file?.to?.dropLast(1) ?: (route.to + relative)
-            val requeue = file != null && file.localAvailable && !file.present || job.state != JobState.COMPLETED
+            val requeue = job.state != JobState.CANCELLED &&
+              (job.state != JobState.COMPLETED || file != null && file.localAvailable && !file.present)
             dao.deleteChunkCheckpoint(job.id)
             dao.updateJob(job.copy(remotePathSegments = path, remoteFileName = file?.to?.last() ?: job.remoteFileName,
               state = if (requeue) JobState.QUEUED else job.state,

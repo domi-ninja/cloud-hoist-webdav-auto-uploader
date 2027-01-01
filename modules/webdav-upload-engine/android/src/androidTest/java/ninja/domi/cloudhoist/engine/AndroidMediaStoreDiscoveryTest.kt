@@ -52,6 +52,7 @@ class AndroidMediaStoreDiscoveryTest {
   @Test
   fun discoversArbitraryFoldersAndReadsOnlyTheSelectedDirectory() {
     val directory = "CloudHoistFolderTest-${System.nanoTime()}"
+    insertImage(directory, "empty.jpg", 0)
     insertImage(directory, "first.jpg", 7)
     insertImage(directory, "second.jpg", 11)
     val discovery = AndroidMediaStoreDiscovery(context, permissionAccess = { MediaPermissionAccess.PARTIAL })

@@ -34,6 +34,7 @@ data class PendingDiscoveryWrite(
 data class DiscoveryWriteCounts(
   val revisionsAdded: Int,
   val jobsAdded: Int,
+  val superseded: List<UploadJobEntity> = emptyList(),
 )
 
 data class UploadJobView(
@@ -213,6 +214,7 @@ interface EngineDao {
     FROM upload_jobs
     INNER JOIN local_revisions ON local_revisions.id = upload_jobs.revisionId
     LEFT JOIN chunk_checkpoints ON chunk_checkpoints.jobId = upload_jobs.id
+    WHERE upload_jobs.state != 'cancelled'
     ORDER BY CASE WHEN upload_jobs.state = 'running' THEN 0 ELSE 1 END,
       upload_jobs.createdAt DESC, upload_jobs.id DESC
     LIMIT :limit
@@ -533,6 +535,29 @@ interface EngineDao {
     return recordDiscoveryWrites(writes)
   }
 
+  // A URI points to today's bytes. An older size can never be retried against it.
+  @Query("""
+    SELECT job.* FROM upload_jobs job
+    JOIN local_revisions old ON old.id = job.revisionId
+    WHERE job.sourceId = :sourceId AND job.state IN ('queued', 'retry_wait', 'blocked')
+      AND old.lastSeenAt != :scanAt AND EXISTS (
+        SELECT 1 FROM local_revisions latest
+        JOIN upload_jobs replacement ON replacement.revisionId = latest.id
+        WHERE latest.sourceId = old.sourceId AND latest.providerId = old.providerId
+          AND latest.relativePath = old.relativePath AND latest.lastSeenAt = :scanAt
+          AND latest.byteCount != old.byteCount
+      )
+  """)
+  fun supersededJobs(sourceId: String, scanAt: Long): List<UploadJobEntity>
+
+  @Query("""
+    UPDATE upload_jobs SET state = 'queued', attemptCount = 0
+    WHERE sourceId = :sourceId AND state = 'cancelled' AND revisionId IN (
+      SELECT id FROM local_revisions WHERE sourceId = :sourceId AND lastSeenAt = :scanAt
+    )
+  """)
+  fun restoreCurrentJobs(sourceId: String, scanAt: Long): Int
+
   private fun recordDiscoveryWrites(writes: List<PendingDiscoveryWrite>): DiscoveryWriteCounts {
     var revisionsAdded = 0
     var jobsAdded = 0
@@ -555,7 +580,15 @@ interface EngineDao {
         jobsAdded += 1
       }
     }
-    return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
+    val scan = writes.firstOrNull { it.job != null }?.revision
+      ?: return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
+    // Run even on an unchanged scan to repair failures saved by older releases.
+    jobsAdded += restoreCurrentJobs(scan.sourceId, scan.lastSeenAt)
+    val superseded = supersededJobs(scan.sourceId, scan.lastSeenAt)
+    for (job in superseded) {
+      updateJob(job.copy(state = JobState.CANCELLED, retryAt = null, blockerCode = null, lastErrorCode = null))
+    }
+    return DiscoveryWriteCounts(revisionsAdded, jobsAdded, superseded)
   }
 
   @Query("UPDATE sources SET lastScanAt = :scanAt, blockerCode = NULL WHERE id = :sourceId")

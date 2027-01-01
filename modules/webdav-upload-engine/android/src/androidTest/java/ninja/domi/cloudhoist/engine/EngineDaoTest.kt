@@ -560,6 +560,46 @@ class EngineDaoTest {
   }
 
   @Test
+  fun unchangedScanRetiresAnOldFailureWithoutReuploadingTheCompletedFile() {
+    val file = discoveredFile("provider-1", "photo.jpg", 10, 100)
+    dao.enqueueRevision(revision("empty", byteCount = 0), job("stale", "empty", 1).copy(
+      state = JobState.BLOCKED, attemptCount = 4, blockerCode = "network", lastErrorCode = "network",
+    ))
+    dao.insertAttempt(UploadAttemptEntity("attempt", "stale", 1, 2, "network"))
+    dao.enqueueRevision(revision("full"), job("uploaded", "full", 2).copy(state = JobState.COMPLETED, completedAt = 3))
+    val retired = mutableListOf<String>()
+    val recorder = SourceRevisionRecorder(dao, onSuperseded = { retired += it.id })
+    val result = recorder.record(source(), listOf(file), true, requireExisting = true)
+
+    assertEquals(0, result.jobsAdded)
+    assertEquals(listOf("stale"), retired)
+    assertEquals(JobState.CANCELLED, dao.job("stale")?.state)
+    assertEquals(1, dao.attemptCount("stale"))
+    assertEquals(0, dao.retryEligibleFailures())
+    assertEquals(QueueCounts(0, 0, 0, 1), dao.queueCounts())
+    assertEquals("uploaded", dao.recentJobViews().single().id)
+    assertEquals("uploaded", dao.localInventory().single().jobId)
+    assertTrue(dao.unresolvedJobs().isEmpty())
+  }
+
+  @Test
+  fun changedSizeReplacesOnlyTheSameFileAndPath() {
+    val original = discoveredFile("provider-1", "photo.jpg", 10, 100)
+    val moved = original.copy(fileName = "other.jpg")
+    val different = original.copy(providerId = "other", localUri = "content://fixture/other")
+    var time = 100L
+    val recorder = SourceRevisionRecorder(dao, now = { time++ })
+    recorder.record(source(), listOf(original, moved, different), true)
+    val oldId = dao.localInventory().single { it.localUri == original.localUri && it.localRelativePath == "photo.jpg" }.jobId!!
+    recorder.record(source(), listOf(original.copy(byteCount = 11)), true)
+    assertEquals(JobState.CANCELLED, dao.job(oldId)?.state)
+    assertEquals(3, dao.pendingWorkCount())
+    recorder.record(source(), listOf(original), true)
+    assertEquals(JobState.QUEUED, dao.job(oldId)?.state)
+    assertEquals(3, dao.pendingWorkCount())
+  }
+
+  @Test
   fun localInventoryOnlyIncludesFilesSeenByTheLatestScan() {
     var scannedAt = 100L
     var nextId = 0
