@@ -2,26 +2,16 @@
 
 [README](../README.md) · [Development](development.md) · [Architecture](architecture.md)
 
-Beta users install signed APKs from GitHub Releases. F-Droid is the production target and is not listed yet. Google Play and EAS OTA are excluded. Builds default to beta unless `CLOUD_HOIST_CHANNEL=fdroid` is explicitly selected. Keep the existing package and signing identity in both channels.
-
-## Current beta
-
-[2026-13 beta](https://github.com/domi-ninja/cloud-hoist-webdav-auto-uploader/releases/tag/beta-2026-13) adds the conditional Android battery-settings action, recovery for queued uploads without a worker, and native GlitchTip diagnostics. No diagnostic UI was added. APK SHA-256 is `c50e92605cd9c3a833d4ac2de1b333537d9558c29d730975e96e6256850d680f`.
-
-Validation used a signed in-place update on an Android 16 emulator. The battery action opens Android settings, disappears when unrestricted, and returns when optimization is restored. A background upload completed after process termination without opening Cloud Hoist; Android deferred the periodic scan until the home screen woke. Downloaded hashes matched both a small fixture and a 23.6 MB fixture. Evidence is under ignored `test-results/background-2026-13/`.
-
-Type checking, lint, 131 JavaScript tests, 123 native unit tests, 116 Android runtime tests, release checks, and APK privacy/attribution checks pass. Ten separate live-test cases were skipped. No physical-phone test or multi-day soak was performed. The cause of the reported multi-day stall remains unconfirmed.
-
 ## Default delivery flow
 
-A feature or app-fix request includes a beta release unless Domi explicitly says to hold it. Complete implementation, checks, signed in-place phone validation, and GitHub publication in the same task. Return the verified direct APK download link. A local APK path, source push, or successful phone install does not finish delivery.
+Publish every tested beta to [GitHub Releases](https://github.com/domi-ninja/cloud-hoist-webdav-auto-uploader/releases) and Nextcloud. A feature or app fix includes checks, a signed in-place update on the physical phone and publication to both destinations unless Domi puts the release on hold. Return the direct GitHub APK link and the Nextcloud folder link.
 
 | Build | Distribution | In-app update source | Selection |
 | --- | --- | --- | --- |
-| Beta | Signed APK in a GitHub prerelease | GitHub beta releases | Default; `pnpm android:build` |
-| Production | F-Droid, after acceptance | F-Droid only | Explicit; `pnpm fdroid:build` |
+| Beta | Same signed APK in a GitHub prerelease and Nextcloud | GitHub beta releases | Default, `pnpm android:build` |
+| Production | F-Droid, after acceptance | F-Droid only | Explicit, `pnpm fdroid:build` |
 
-The channel is embedded at build time. Beta never falls back to F-Droid; production never offers GitHub betas. Publish production only as a separate release decision after its F-Droid checks and acceptance. F-Droid review does not block beta delivery. Documentation-only changes need a commit, not an APK.
+The build embeds the update channel. Settings checks GitHub for beta updates and F-Droid for production updates. F-Droid has not listed the app yet. Publish production separately after F-Droid checks and acceptance. Keep the package and signing identity the same for both channels. Google Play and EAS OTA are excluded. Commit documentation changes without building an APK.
 
 ## Version and source identity
 
@@ -69,7 +59,10 @@ Feature and app-fix requests authorize this publication unless Domi has put the 
 2. Verify the existing signed beta APK with `sh scripts/android/release.sh verify dist/cloud-hoist-<version>.apk`. Create `SHA256SUMS` for that exact file.
 3. Upload the APK and checksum to a GitHub prerelease with `--latest=false`. Do not upload the F-Droid binary to this release.
 4. Download the public APK without authentication and compare its SHA-256 with the tested file. Confirm the public releases API exposes the uploaded APK under the expected tag and URL.
-5. Return the direct link `https://github.com/domi-ninja/cloud-hoist-webdav-auto-uploader/releases/download/beta-<version>/cloud-hoist-<version>.apk`. If a QR is requested, encode that URL and decode the generated QR to verify it.
+5. Run `pnpm beta:nextcloud` from the repo root. It verifies the signed beta in `dist/` and uploads it to `beta_apps/cloud-hoist-webdav-auto-uploader/Android/`. It downloads the APK and its `.apk.sha256` file to verify both before updating and checking `cloud-hoist-latest.json`.
+6. Return the Nextcloud folder link printed by the command and the direct link `https://github.com/domi-ninja/cloud-hoist-webdav-auto-uploader/releases/download/beta-<version>/cloud-hoist-<version>.apk`. If a QR is requested, encode that URL and decode the generated QR to verify it.
+
+The Nextcloud command reads the account WebDAV root from `NEXTCLOUD_WEBDAV_URL`, credentials from `NEXTCLOUD_USERNAME` and `NEXTCLOUD_PASSWORD`, and `NEXTCLOUD_DIRECTORY=beta_apps` from the ignored local `.env`. Keep these values out of logs and source control. The command creates the project and Android folders if missing. Leave older releases and the legacy WebDAV Auto Upload folder in place.
 
 Once a beta APK is public, its bytes and version are fixed. Build changes get the next version, and upload retries reuse the existing APK. A failed check or upload is an unfinished release; report the specific blocker instead of calling a local build delivered.
 

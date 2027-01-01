@@ -53,6 +53,7 @@
     "test:stress": "./scripts/test/stress.sh",
     "test:watch": "jest --watch",
     "android:release": "sh scripts/android/release.sh sign",
+    "beta:nextcloud": "node scripts/android/publish-nextcloud.mjs",
     "android:build": "CLOUD_HOIST_CHANNEL=beta sh scripts/fdroid/build.sh",
     "fdroid:prepare": "sh scripts/fdroid/prepare.sh",
     "fdroid:build": "sh scripts/fdroid/build.sh",
