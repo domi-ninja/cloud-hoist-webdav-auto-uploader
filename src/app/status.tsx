@@ -48,12 +48,14 @@ const presenceText: Record<FileInventoryEntry["presence"], string> = {
   local_only: "On phone only",
   remote_only: "On Nextcloud only",
   both: "On phone and Nextcloud",
+  unconfirmed: "Location unconfirmed",
 };
 
 const presenceIcon: Record<FileInventoryEntry["presence"], string> = {
   local_only: "upload",
   remote_only: "cloud-check-outline",
   both: "check",
+  unconfirmed: "file-question-outline",
 };
 
 function transferText(entry: FileInventoryEntry, now: number) {
@@ -67,7 +69,7 @@ function transferText(entry: FileInventoryEntry, now: number) {
     case "uploaded":
       return `Uploaded ${formatRelativeTime(entry.transfer.uploadedAt, now)}`;
     case "failed":
-      return entry.transfer.retryable ? "Waiting to retry" : "Upload blocked";
+      return entry.transfer.retryable ? "Waiting to retry" : null;
     default:
       return null;
   }
@@ -79,7 +81,7 @@ function FileThumbnail({ entry }: { entry: FileInventoryEntry }) {
     entry.sourceId,
     entry.relativePath,
     entry.modifiedAt,
-    Boolean(media && !entry.localUri),
+    Boolean(media && entry.presence === "remote_only"),
   );
   const uri = entry.localUri ?? remoteThumbnail.data ?? undefined;
 
@@ -106,6 +108,7 @@ const FileRow = memo(function FileRow({
   now: number;
 }) {
   const transfer = transferText(entry, now);
+  const failure = entry.transfer?.status === "failed" ? entry.transfer.message ?? "Upload failed" : null;
   const router = useRouter();
   return (
     <Pressable
@@ -118,7 +121,7 @@ const FileRow = memo(function FileRow({
       } })}
       accessibilityRole="button"
       accessible
-      accessibilityLabel={`${entry.fileName}. ${presenceText[entry.presence]}. ${entry.sourceName}. ${transfer ?? ""}`}
+      accessibilityLabel={[entry.fileName, entry.sourceName, failure ?? presenceText[entry.presence], transfer].filter(Boolean).join(". ")}
       className="flex-row gap-2 rounded-lg bg-panel-light p-2 dark:bg-panel-dark"
     >
       <FileThumbnail entry={entry} />
@@ -130,7 +133,7 @@ const FileRow = memo(function FileRow({
         >
           {entry.fileName}
         </Text>
-        {entry.transfer?.status === "failed" ? <Text className="text-base text-red-700 dark:text-red-300">{entry.transfer.message ?? `Upload failed (${entry.transfer.code}).`}</Text> : null}
+        {failure ? <Text className="text-base text-red-700 dark:text-red-300">{failure}</Text> : null}
         {transfer ? (
           <Text className="text-base text-muted-light dark:text-muted-dark">
             {transfer}

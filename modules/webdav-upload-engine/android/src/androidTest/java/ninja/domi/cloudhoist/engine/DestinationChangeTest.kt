@@ -278,7 +278,9 @@ class DestinationChangeTest {
     val item = inventory.items.single()
     assertEquals("job-one", item["jobId"])
     val explanation = (item["transfer"] as Map<*, *>)["message"] as String
-    assertTrue(explanation.contains("backup folder"))
+    assertEquals("The last scan of one didn't find this file.", explanation)
+    assertEquals("unconfirmed", item["presence"])
+    assertNull(item["localUri"])
     assertEquals(explanation, RoomEngineView(dao, {}).uploadDetail("job-one")!!["errorMessage"])
   }
 

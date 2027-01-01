@@ -51,6 +51,16 @@ class FileInventoryTest {
   }
 
   @Test
+  fun missingLocalFileDoesNotHideAMatchingNextcloudCopy() {
+    val old = local("old.jpg", "blocked").copy(lastSeenAt = 0, jobLastErrorCode = "local_open")
+    val remote = RemoteInventoryFile("old.jpg", "image/jpeg", 10, 1)
+    val item = reconcileInventory(source(), listOf(old), listOf(remote)).single()
+    assertEquals("remote_only", item["presence"])
+    assertNull(item["localUri"])
+    assertEquals("The last scan of Camera didn't find this file.", (item["transfer"] as Map<*, *>)["message"])
+  }
+
+  @Test
   fun usesTheUploadedKeepBothNameForMatching() {
     val entries = reconcileInventory(
       source(),
@@ -164,5 +174,6 @@ class FileInventoryTest {
     jobCompletedAt = completedAt,
     jobRetryAt = null,
     jobLastErrorCode = null,
+    lastSeenAt = 1,
   )
 }

@@ -76,7 +76,6 @@ class AndroidChunkUploadTest {
     assertEquals("local_short", code)
     val message = uploadFailureMessage(code, upload.byteCount)
     assertTrue(message.contains(java.text.NumberFormat.getIntegerInstance().format(upload.byteCount)))
-    assertTrue(message.contains("scan again"))
     assertEquals(message, uploadFailureMessage("local_invalid", upload.byteCount))
   }
 

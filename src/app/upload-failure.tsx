@@ -39,12 +39,12 @@ export default function UploadFailureScreen() {
   const job = detail.data;
   const fileName = params.fileName ?? job?.fileName;
   const mimeType = params.mimeType ?? job?.mimeType;
-  const image = mimeType?.startsWith("image/");
-  const localUri = params.localUri ?? job?.localUri;
+  const localUri = job ? job.localUri : params.localUri;
   const sourceId = params.sourceId ?? job?.sourceId;
   const relativePath = params.relativePath ?? job?.relativePath;
   const remoteAvailable = params.presence === "both" || params.presence === "remote_only" || job?.state === "completed";
   const localAvailable = localUri && localUri !== failedLocalUri;
+  const image = mimeType?.startsWith("image/") && Boolean(localUri || remoteAvailable);
   const remote = useQuery({
     queryKey: ["remote-image", sourceId, relativePath, params.modifiedAt ?? job?.uploadedAt],
     enabled: Boolean(image && !localAvailable && remoteAvailable && sourceId && relativePath),
@@ -59,20 +59,24 @@ export default function UploadFailureScreen() {
   const imageUri = localAvailable ? localUri : remote.data;
   const state = job?.state;
   const failed = state === "blocked" || state === "retry_wait";
-  const uploaded = state === "completed" || !state && (params.presence === "both" || params.presence === "remote_only");
+  const uploaded = state === "completed" || !jobId && (params.presence === "both" || params.presence === "remote_only");
   const status = uploaded ? "Backed up to Nextcloud" : state === "running" ? "Uploading"
     : state === "queued" ? "Queued for upload" : state === "retry_wait" ? "Waiting to retry"
-    : state === "blocked" ? "Upload failed" : state === "cancelled" ? "Upload cancelled" : "On phone only";
+    : state === "blocked" ? "Upload failed" : state === "cancelled" ? "Upload cancelled"
+    : jobId ? "File details" : "On phone only";
+  const missingFromScan = job?.missingFromScanAt;
   const retry = async () => {
     if (!jobId) return;
     setRetrying(true);
     setError(undefined);
     try {
-      const result = await webDavUploadEngine.retryUpload(jobId);
+      const result = missingFromScan && job
+        ? await webDavUploadEngine.scanSource(job.sourceId)
+        : await webDavUploadEngine.retryUpload(jobId);
       if (!result.ok) setError(result.error.message);
       else await queryClient.invalidateQueries({ queryKey: ["engine", "upload-detail", jobId], exact: true, refetchType: "none" });
       await detail.refetch();
-    } catch { setError("Could not retry this upload."); }
+    } catch { setError(missingFromScan ? "Could not scan this folder." : "Could not retry this upload."); }
     finally { setRetrying(false); }
   };
   const hasFile = Boolean(fileName);
@@ -87,7 +91,7 @@ export default function UploadFailureScreen() {
         <Text numberOfLines={2} accessibilityRole="header" className="min-w-0 flex-1 text-base font-semibold text-ink-light dark:text-ink-dark">{fileName ?? "File details"}</Text>
       </View>
       {detail.isLoading && !hasFile ? <LoadingState label="Loading file…" /> : null}
-      {detail.error || error ? <ErrorNotice message={error ?? "Upload details could not be loaded."} onRetry={() => void detail.refetch()} /> : null}
+      {detail.error ? <ErrorNotice message="Upload details could not be loaded." onRetry={() => void detail.refetch()} /> : null}
       {image ? (
         <View className="flex-1 items-center justify-center">
           {imageUri && imageUri !== failedRemoteUri ? (
@@ -97,7 +101,7 @@ export default function UploadFailureScreen() {
           ) : remote.isFetching ? <LoadingState label="Loading image from Nextcloud…" /> : (
             <View className="items-center gap-2 p-2">
               <Icon source="image-off-outline" size={48} />
-              <Text className="text-base text-muted-light dark:text-muted-dark">{remoteAvailable ? "This image could not be opened." : "This image is no longer available on this phone."}</Text>
+              <Text className="text-base text-muted-light dark:text-muted-dark">Cloud Hoist couldn’t open the image preview.</Text>
               <ActionButton icon="reload" label="Retry image" onPress={() => {
                 setFailedLocalUri(undefined); setFailedRemoteUri(undefined);
                 if (!localAvailable && remoteAvailable) void remote.refetch();
@@ -121,7 +125,14 @@ export default function UploadFailureScreen() {
             {failed ? (
               <>
                 <Text className="text-base text-red-700 dark:text-red-300">{job?.errorMessage ?? "The upload could not be completed."}</Text>
-                <ActionButton icon="reload" label="Retry this file" loading={retrying} disabled={retrying} onPress={() => void retry()} />
+                {missingFromScan ? (
+                  <Text accessibilityLiveRegion="polite" className="text-base text-muted-light dark:text-muted-dark">
+                    Scanned {new Date(missingFromScan).toLocaleString()}
+                  </Text>
+                ) : null}
+                {error ? <Text accessibilityLiveRegion="polite" className="text-base text-red-700 dark:text-red-300">{error}</Text> : null}
+                <ActionButton icon="reload" label={missingFromScan ? "Scan folder again" : "Retry this file"}
+                  loading={retrying} disabled={retrying} onPress={() => void retry()} />
               </>
             ) : null}
             {showDetails ? (

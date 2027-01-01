@@ -45,6 +45,8 @@ The app has no analytics SDK or hosted crash reporter. Diagnostics stay local. R
 
 `FileInventory` joins current local revisions with a WebDAV listing. A parent destination excludes subfolders owned by another configured backup, including disabled backups, so a screenshot is not listed twice under both its parent and its own backup. Temporary upload objects are also excluded.
 
+Failed jobs stay in the list even when the latest scan missed the file. Cloud Hoist compares the file’s last sighting with the folder’s last successful scan. A failed folder scan cannot establish that a file is missing. File details offer a folder rescan when the file was absent. If the same revision reappears, the user can retry its upload.
+
 A server-only entry can still be valid after its phone copy is deleted, another client adds it, or Android no longer grants access to the local copy. Presence is shown with icons. The inventory does not turn server-only files into upload jobs.
 
 ## Destination changes

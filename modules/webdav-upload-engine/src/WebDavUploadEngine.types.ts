@@ -163,7 +163,7 @@ export const activityPageSchema = z.object({
   nextOffset: z.number().int().nonnegative().nullable(),
 });
 
-export const filePresenceSchema = z.enum(["local_only", "remote_only", "both"]);
+export const filePresenceSchema = z.enum(["local_only", "remote_only", "both", "unconfirmed"]);
 
 export const fileInventoryFilterSchema = z.object({
   sourceId: z.string().uuid().nullable(),
@@ -204,6 +204,7 @@ export const uploadDetailSchema = z.object({
   localUri: z.string().nullable(), byteCount: z.number().nonnegative().nullable(), remotePath: z.string(),
   mimeType: z.string().nullable(), relativePath: z.string().nullable(), uploadedAt: z.string().datetime().nullable(),
   state: z.enum(["queued", "running", "retry_wait", "blocked", "completed", "cancelled"]),
+  missingFromScanAt: z.string().datetime().nullable(),
   attemptCount: z.number().int().nonnegative(), errorCode: z.string().nullable(), errorMessage: z.string().nullable(),
 });
 

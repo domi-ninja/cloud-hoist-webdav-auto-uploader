@@ -38,13 +38,39 @@ class RoomEngineViewTest {
 
   @Test
   fun legacySizeErrorsExplainTheFailureWithoutSendingNegativeSizesToTheUi() {
-    enqueue("invalid", JobState.BLOCKED, 1, -1, error = "local_invalid")
+    enqueue("invalid", JobState.BLOCKED, 2, -1, error = "local_invalid")
     enqueue("short", JobState.BLOCKED, 2, CHUNK_THRESHOLD_BYTES, error = "local_invalid")
     val engine = RoomEngineView(dao, {})
     val invalid = engine.uploadDetail("invalid")!!
     assertNull(invalid["byteCount"])
     assertEquals(LocalFileProblem.SIZE.message, invalid["errorMessage"])
     assertEquals(uploadFailureMessage("local_short", CHUNK_THRESHOLD_BYTES), engine.uploadDetail("short")!!["errorMessage"])
+  }
+
+  @Test
+  fun failedFileUsesTheLatestFolderScanInBothListAndDetail() {
+    enqueue("photo", JobState.BLOCKED, 1, 10, error = "local_missing")
+    val engine = RoomEngineView(dao, {})
+    fun checkFile(expected: String, presence: String) {
+      val item = reconcileInventory(dao.source("source")!!, dao.localInventory(), emptyList()).single()
+      val detail = engine.uploadDetail("photo")!!
+      assertEquals(expected, (item["transfer"] as Map<*, *>)["message"])
+      assertEquals(expected, detail["errorMessage"])
+      assertEquals(presence, item["presence"])
+      assertEquals(item["localUri"], detail["localUri"])
+      assertEquals(presence == "local_only", item["localUri"] != null)
+    }
+
+    checkFile("The last scan of Camera didn't find this file.", "unconfirmed")
+    assertEquals("1970-01-01T00:00:00.002Z", engine.uploadDetail("photo")!!["missingFromScanAt"])
+    dao.markSourceBlocked("source", "permission_revoked", 3)
+    checkFile("Android denied Cloud Hoist access to Camera.", "unconfirmed")
+    assertNull(engine.uploadDetail("photo")!!["missingFromScanAt"])
+
+    dao.markSourceScanned("source", 4)
+    dao.touchRevisions(listOf("revision-photo"), 4)
+    checkFile("The last scan found this file, but Cloud Hoist couldn't open it for upload.", "local_only")
+    assertNull(engine.uploadDetail("photo")!!["missingFromScanAt"])
   }
 
   @Test

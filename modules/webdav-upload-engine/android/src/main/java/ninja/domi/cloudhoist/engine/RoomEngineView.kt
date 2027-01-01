@@ -171,10 +171,14 @@ class RoomEngineView(
     val revision = dao.revision(job.revisionId)
     val source = dao.source(job.sourceId)
     val remoteSegments = job.remotePathSegments + job.remoteFileName
+    val failed = job.state == JobState.BLOCKED || job.state == JobState.RETRY_WAIT
+    val missingAt = if (failed) source?.missingFromScanAt(revision?.lastSeenAt) else null
     return mapOf(
       "jobId" to job.id, "sourceId" to job.sourceId,
       "fileName" to job.remoteFileName, "sourceName" to source?.name,
-      "localUri" to revision?.localUri, "byteCount" to revision?.byteCount?.takeIf { it >= 0 },
+      "localUri" to revision?.localUri?.takeIf { !failed || revision.lastSeenAt == source?.lastScanAt },
+      "missingFromScanAt" to missingAt?.let(::instant),
+      "byteCount" to revision?.byteCount?.takeIf { it >= 0 },
       "mimeType" to revision?.mimeType,
       "relativePath" to source?.let {
         if (remoteSegments.take(it.remotePathSegments.size) == it.remotePathSegments)
@@ -184,7 +188,10 @@ class RoomEngineView(
       "remotePath" to (job.remotePathSegments + job.remoteFileName).joinToString("/", prefix = "/"),
       "state" to job.state, "attemptCount" to job.attemptCount,
       "errorCode" to job.lastErrorCode,
-      "errorMessage" to job.lastErrorCode?.let { uploadFailureMessage(it, revision?.byteCount) },
+      "errorMessage" to job.lastErrorCode?.let { code ->
+        source?.fileFailureMessage(code, revision?.byteCount, revision?.lastSeenAt)
+          ?: uploadFailureMessage(code, revision?.byteCount)
+      },
     )
   }
 

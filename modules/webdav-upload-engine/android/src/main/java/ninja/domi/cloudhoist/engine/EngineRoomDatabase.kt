@@ -68,6 +68,7 @@ data class LocalInventoryView(
   val jobCompletedAt: Long?,
   val jobRetryAt: Long?,
   val jobLastErrorCode: String?,
+  val lastSeenAt: Long,
 )
 
 class EngineTypeConverters {
@@ -285,7 +286,7 @@ interface EngineDao {
     SELECT local_revisions.sourceId, sources.name AS sourceName,
       sources.remotePathSegments AS sourceRemotePathSegments,
       local_revisions.localUri, local_revisions.relativePath AS localRelativePath,
-      local_revisions.mimeType, local_revisions.byteCount, local_revisions.modifiedAt,
+      local_revisions.mimeType, local_revisions.byteCount, local_revisions.modifiedAt, local_revisions.lastSeenAt,
       upload_jobs.id AS jobId, upload_jobs.remotePathSegments AS jobRemotePathSegments,
       upload_jobs.remoteFileName AS jobRemoteFileName, upload_jobs.state AS jobState,
       upload_jobs.completedAt AS jobCompletedAt, upload_jobs.retryAt AS jobRetryAt,
@@ -293,8 +294,8 @@ interface EngineDao {
     FROM local_revisions
     INNER JOIN sources ON sources.id = local_revisions.sourceId
     LEFT JOIN upload_jobs ON upload_jobs.revisionId = local_revisions.id
-    WHERE sources.lastScanAt IS NOT NULL
-      AND local_revisions.lastSeenAt = sources.lastScanAt
+    WHERE local_revisions.lastSeenAt = sources.lastScanAt
+      OR upload_jobs.state IN ('blocked', 'retry_wait')
     ORDER BY local_revisions.modifiedAt DESC, local_revisions.id DESC
     """,
   )

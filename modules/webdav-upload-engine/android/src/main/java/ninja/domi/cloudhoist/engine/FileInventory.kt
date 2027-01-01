@@ -204,16 +204,7 @@ class FileInventoryManager(
   fun page(offset: Int, pageSize: Int = PAGE_SIZE, filter: InventoryFilter = InventoryFilter()): InventoryPage {
     require(offset >= 0)
     val credential = accountRepository.credential() ?: throw AccountNotConfiguredException()
-    val currentLocals = dao.localInventory()
-    val visibleJobs = currentLocals.mapNotNull { it.jobId }.toSet()
-    val failedLocals = dao.unresolvedJobs().filter { it.id !in visibleJobs }.mapNotNull { job ->
-      val revision = dao.revision(job.revisionId) ?: return@mapNotNull null
-      val source = dao.source(job.sourceId) ?: return@mapNotNull null
-      LocalInventoryView(source.id, source.name, source.remotePathSegments, revision.localUri,
-        revision.relativePath, revision.mimeType, revision.byteCount, revision.modifiedAt,
-        job.id, job.remotePathSegments, job.remoteFileName, job.state, job.completedAt, job.retryAt, job.lastErrorCode)
-    }
-    val allLocals = currentLocals + failedLocals
+    val allLocals = dao.localInventory()
     val locals = allLocals.groupBy(LocalInventoryView::sourceId)
     // Index destination owners once instead of rebuilding every other folder for each source.
     val owners = allLocals.groupBy({ local ->
@@ -316,6 +307,8 @@ internal fun reconcileInventory(
   }.map { relativePath ->
     val local = localByRemotePath[relativePath]
     val remote = remoteByPath[relativePath]
+    // Failed jobs remain visible even if their saved URI was absent from the latest scan.
+    val onPhone = local != null && local.lastSeenAt == source.lastScanAt
     val modifiedAt = maxOfOrNull(
       local?.modifiedAt?.times(1_000),
       remote?.modifiedAt,
@@ -330,16 +323,17 @@ internal fun reconcileInventory(
       "relativePath" to relativePath,
       "remotePath" to (source.remotePathSegments + relativePath.split('/'))
         .joinToString("/", prefix = "/"),
-      "localUri" to local?.localUri,
+      "localUri" to local?.localUri?.takeIf { onPhone },
       "mimeType" to (local?.mimeType ?: remote?.mimeType),
       "byteCount" to (local?.byteCount ?: remote?.byteCount)?.takeIf { it >= 0 },
       "modifiedAt" to modifiedAt?.let { Instant.ofEpochMilli(it).toString() },
       "presence" to when {
-        local != null && remote != null -> "both"
-        local != null -> "local_only"
-        else -> "remote_only"
+        onPhone && remote != null -> "both"
+        onPhone -> "local_only"
+        remote != null -> "remote_only"
+        else -> "unconfirmed"
       },
-      "transfer" to local?.jobState?.let { transferMap(local) },
+      "transfer" to local?.jobState?.let { transferMap(source, local) },
     )
   }
 }
@@ -354,25 +348,22 @@ private fun targetRelativePath(local: LocalInventoryView): String {
   return local.localRelativePath
 }
 
-private fun transferMap(local: LocalInventoryView): Map<String, Any?> = when (local.jobState) {
+private fun transferMap(source: SourceEntity, local: LocalInventoryView): Map<String, Any?> = when (local.jobState) {
   JobState.QUEUED -> mapOf("status" to "queued")
   JobState.RUNNING -> mapOf("status" to "uploading", "bytesSent" to 0)
   JobState.COMPLETED -> mapOf(
     "status" to "uploaded",
     "uploadedAt" to Instant.ofEpochMilli(local.jobCompletedAt ?: 0).toString(),
   )
-  JobState.RETRY_WAIT -> mapOf(
-    "status" to "failed",
-    "code" to (local.jobLastErrorCode ?: "retry_wait"),
-    "message" to uploadFailureMessage(local.jobLastErrorCode ?: "retry_wait", local.byteCount),
-    "retryable" to true,
-  )
-  else -> mapOf(
-    "status" to "failed",
-    "code" to (local.jobLastErrorCode ?: local.jobState ?: "blocked"),
-    "message" to uploadFailureMessage(local.jobLastErrorCode ?: local.jobState ?: "blocked", local.byteCount),
-    "retryable" to false,
-  )
+  else -> {
+    val code = local.jobLastErrorCode ?: local.jobState ?: "blocked"
+    mapOf(
+      "status" to "failed",
+      "code" to code,
+      "message" to source.fileFailureMessage(code, local.byteCount, local.lastSeenAt),
+      "retryable" to (local.jobState == JobState.RETRY_WAIT),
+    )
+  }
 }
 
 private fun maxOfOrNull(vararg values: Long?): Long? = values.filterNotNull().maxOrNull()
