@@ -154,7 +154,12 @@ class WebDavUploadEngineModule : Module() {
       thread(name = "background-startup-check", isDaemon = true) {
         synchronized(backgroundHealthLock) {
           BackgroundDiagnostics(context).report(BackgroundDiagnostics.Reason.APP_OPENED)
-          if (accountRepository.currentAccount() != null) workScheduler.ensureScheduled()
+          if (accountRepository.currentAccount() != null) {
+            workScheduler.ensureScheduled()
+            val dao = engineDatabase.engineDao()
+            if (dao.unresolvedJobs().isNotEmpty()) workScheduler.requestFullScan()
+            if (dao.eligibleJobCount(System.currentTimeMillis()) > 0) workScheduler.requestQueueDrain()
+          }
         }
       }
     }

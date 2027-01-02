@@ -19,7 +19,7 @@ data class TransferConstraints(
   val requiresCharging: Boolean = false,
 )
 
-/** Owns the three process-persistent WorkManager registrations used by the engine. */
+/** Owns the process-persistent WorkManager registrations used by the engine. */
 class EngineWorkScheduler(
   context: Context,
   private val workManager: WorkManager = WorkManager.getInstance(context),
@@ -35,7 +35,9 @@ class EngineWorkScheduler(
           WorkInfo.State.ENQUEUED -> 1
           else -> 2
         }
-      } ?: return QueueDrainStatus()
+      } ?: workManager.getWorkInfosForUniqueWork(RETRY_WORK).get()
+        .firstOrNull { !it.state.isFinished }
+        ?: return QueueDrainStatus()
     return QueueDrainStatus(
       state = work.state,
       nextScheduleTimeMillis = work.nextScheduleTimeMillis,
@@ -81,6 +83,17 @@ class EngineWorkScheduler(
     )
   }
 
+  // Keep delayed work out of the upload chain. A new photo can start a drain
+  // immediately even if another file will not be eligible for several hours.
+  fun scheduleRetry(at: Long) {
+    if (preferences.isPaused()) return
+    val wake = OneTimeWorkRequestBuilder<UploadRetryWorker>()
+      .setInitialDelay((at - System.currentTimeMillis()).coerceAtLeast(1_000), TimeUnit.MILLISECONDS)
+      .addTag(ENGINE_WORK_TAG)
+      .build()
+    workManager.enqueueUniqueWork(RETRY_WORK, ExistingWorkPolicy.REPLACE, wake)
+  }
+
   fun requestFullScan() {
     preferences.scanRequested()
     workManager.enqueueUniqueWork(
@@ -118,6 +131,7 @@ class EngineWorkScheduler(
     preferences.pause()
     TransferCancellation.cancelAll()
     workManager.cancelUniqueWork(QUEUE_DRAIN_WORK)
+    workManager.cancelUniqueWork(RETRY_WORK)
   }
 
   fun resume() {
@@ -157,6 +171,7 @@ class EngineWorkScheduler(
     const val MEDIA_OBSERVER_WORK = "media-observer"
     const val RECONCILIATION_WORK = "source-reconciliation"
     const val FULL_SCAN_WORK = "source-reconciliation-now"
+    const val RETRY_WORK = "upload-retry"
     const val QUEUE_DRAIN_WORK = "queue-drain"
     const val MEDIA_DEBOUNCE_SECONDS = 10L
     const val MEDIA_MAX_DELAY_SECONDS = 30L

@@ -15,7 +15,7 @@ private val scanLock = ReentrantLock()
 private inline fun runOneScan(
   block: () -> ListenableWorker.Result,
 ): ListenableWorker.Result {
-  if (!scanLock.tryLock()) return ListenableWorker.Result.success()
+  scanLock.lock()
   return try {
     block()
   } finally {
@@ -74,6 +74,13 @@ class ReconciliationWorker(
       preferences.workerIdle()
       Result.retry()
     }
+  }
+}
+
+class UploadRetryWorker(context: Context, parameters: WorkerParameters) : Worker(context, parameters) {
+  override fun doWork(): Result {
+    EngineWorkScheduler(applicationContext).requestQueueDrain()
+    return Result.success()
   }
 }
 
@@ -138,7 +145,12 @@ class QueueDrainWorker(
         EngineWorkScheduler(applicationContext).continueQueueDrain()
         Result.success()
       }
-      drain.retryWorker || !readmeUpdated -> Result.retry()
+      drain.retryWorker || !readmeUpdated -> {
+        val now = System.currentTimeMillis()
+        val retryAt = drain.retryAt ?: dao.nextRetryJob()?.retryAt
+        EngineWorkScheduler(applicationContext).scheduleRetry(retryAt?.takeIf { it > now } ?: (now + 30_000))
+        Result.success()
+      }
       else -> Result.success()
     }
   }

@@ -10,6 +10,7 @@ data class QueueDrainResult(
   val completedJobs: Int,
   val retryWorker: Boolean,
   val continueImmediately: Boolean = false,
+  val retryAt: Long? = null,
 )
 
 data class TransferProgress(
@@ -42,19 +43,17 @@ class QueueDrainRunner(
   private val requestRescan: () -> Unit = {},
   private val onAttemptFinished: (String) -> Unit = {},
 ) {
-  fun run(): QueueDrainResult = EngineOperations.lock.withLock {
-    if (EngineOperations.held(dao)) return QueueDrainResult(0, retryWorker = false)
-    runLocked()
-  }
-
-  private fun runLocked(): QueueDrainResult {
+  fun run(): QueueDrainResult {
     val startedAt = elapsed()
     dao.recoverAbandoned(now() - ABANDONED_AFTER_MILLIS)
     val credential = accountRepository.credential()
       ?: return QueueDrainResult(completedJobs = 0, retryWorker = false)
     var completed = 0
+    var attempted = 0
+    var connectionFailures = 0
 
-    while (completed < maxJobs && elapsed() - startedAt < maxRunMillis) {
+    // Release the fair lock between files so discovery and cleanup can run.
+    while (attempted < maxJobs && elapsed() - startedAt < maxRunMillis) EngineOperations.lock.withLock {
       if (isPaused() || EngineOperations.held(dao)) return QueueDrainResult(completed, retryWorker = false)
       if (isStopped()) return QueueDrainResult(completed, retryWorker = true)
       if (!canStartNextFile()) {
@@ -63,11 +62,14 @@ class QueueDrainRunner(
 
       val claimToken = newId()
       val claimedAt = now()
-      val job = dao.claimNext(claimedAt, claimToken) ?: break
+      val job = dao.claimNext(claimedAt, claimToken) ?: return QueueDrainResult(
+        completed, retryWorker = dao.pendingWorkCount() > 0,
+      )
+      attempted++
       val revision = dao.revision(job.revisionId)
       if (revision == null) {
         dao.blockClaim(job.id, claimToken, "local_missing", "local_missing")
-        continue
+        return@withLock
       }
 
       val attemptCancelled = TransferCancellation.forAttempt(job.sourceId)
@@ -116,6 +118,7 @@ class QueueDrainRunner(
         check(dao.completeClaim(job.id, claimToken, finishedAt) == 1)
         onAttemptFinished("completed")
         completed += 1
+        connectionFailures = 0
         // Notification failure must never turn a committed upload into a retry.
         runCatching { onCompleted() }
       } catch (error: Exception) {
@@ -132,33 +135,29 @@ class QueueDrainRunner(
           return QueueDrainResult(completed, retryWorker = !isPaused(),
             continueImmediately = !isPaused() && !isStopped())
         }
-        if (error is LocalFileException && error.problem.rescan) requestRescan()
-        if (job.attemptCount < MAX_UPLOAD_ATTEMPTS) {
-          dao.retryClaim(
-            job.id,
-            claimToken,
-            finishedAt + retryDelayMillis(
-              job.attemptCount,
-              retryJitter(),
-              failure.retryAfterMillis,
-            ),
-            failure.code,
-          )
-          if (error is LocalFileException) continue
-          return QueueDrainResult(completed, retryWorker = true)
+        if (error is LocalFileException && error.problem.rescan && job.attemptCount == 1) requestRescan()
+        // Temporary failures keep a per-file timer even after the fast retries.
+        if (failure.retryable || (failure.scope != BlockerScope.ACCOUNT && job.attemptCount < MAX_UPLOAD_ATTEMPTS)) {
+          val retryAt = finishedAt + retryDelayMillis(job.attemptCount, retryJitter(), failure.retryAfterMillis)
+          dao.retryClaim(job.id, claimToken, retryAt, failure.code)
+          // Try the next file before treating a timeout as an outage. Respect a
+          // server rate limit immediately and avoid hammering an offline server.
+          if (error is AccountTimeoutException || error is AccountDnsException ||
+            error is AccountConnectionRefusedException || error is AccountNetworkException ||
+            error is AccountServerException) connectionFailures++
+          else connectionFailures = 0
+          if (error is DavRateLimitedException || connectionFailures >= 2) {
+            val wakeAt = if (error !is DavRateLimitedException && dao.eligibleJobCount(finishedAt) > 0)
+              minOf(retryAt, finishedAt + 30_000) else retryAt
+            return QueueDrainResult(completed, retryWorker = true, retryAt = wakeAt)
+          }
+          return@withLock
         }
         when (failure.scope) {
           BlockerScope.ACCOUNT -> dao.blockAccountClaim(
             job.id,
             claimToken,
             job.accountId,
-            failure.code,
-            failure.code,
-          )
-          BlockerScope.SOURCE -> dao.blockSourceClaim(
-            job.id,
-            claimToken,
-            job.sourceId,
             failure.code,
             failure.code,
           )
@@ -169,7 +168,7 @@ class QueueDrainRunner(
             failure.code,
           )
         }
-        if (shouldNotifyAboutFailure(job, failure)) onFailure(job, failure)
+        if (shouldNotifyAboutFailure(job, failure)) runCatching { onFailure(job, failure) }
       }
     }
 
@@ -224,11 +223,12 @@ class QueueDrainRunner(
   }
 }
 
-// The initial attempt plus three automatic retries.
+// Permanent errors get three more attempts to allow for files still being saved.
 internal const val MAX_UPLOAD_ATTEMPTS = 4
 
 internal fun shouldNotifyAboutFailure(job: UploadJobEntity, failure: TransferFailure) =
-  failure.code != "cancelled" && job.attemptCount >= MAX_UPLOAD_ATTEMPTS
+  failure.scope == BlockerScope.ACCOUNT ||
+    (job.attemptCount >= MAX_UPLOAD_ATTEMPTS && failure.code == "quota")
 
 data class TransferFailure(
   val code: String,
@@ -237,14 +237,14 @@ data class TransferFailure(
   val retryAfterMillis: Long? = null,
 )
 
-enum class BlockerScope { ACCOUNT, SOURCE, JOB }
+enum class BlockerScope { ACCOUNT, JOB }
 
 fun classifyTransferFailure(error: Exception): TransferFailure = when (error) {
   is AccountInvalidCredentialsException ->
     TransferFailure("invalid_credentials", false, BlockerScope.ACCOUNT)
   is AccountCertificateException -> TransferFailure("certificate", false, BlockerScope.ACCOUNT)
-  is DavPermissionException -> TransferFailure("remote_permission", false, BlockerScope.SOURCE)
-  is DavNotFoundException -> TransferFailure("remote_missing", false, BlockerScope.SOURCE)
+  is DavPermissionException -> TransferFailure("remote_permission", false, BlockerScope.JOB)
+  is DavNotFoundException -> TransferFailure("remote_missing", false, BlockerScope.JOB)
   is DavInvalidPathException -> TransferFailure("invalid_path", false, BlockerScope.JOB)
   is DavQuotaException -> TransferFailure("quota", false, BlockerScope.JOB)
   is LocalFileException -> TransferFailure(error.problem.code, false, BlockerScope.JOB)

@@ -199,21 +199,36 @@ class QueueDrainRunnerTest {
   }
 
   @Test
-  fun exhaustedRetriesBlockTheFileAndNotifyOnce() {
-    enqueue("retrying", "revision-retrying", 10, attemptCount = 3)
-    val notices = mutableListOf<Pair<String, TransferFailure>>()
+  fun timeoutsKeepRetryingQuietlyAndFreshFilesGoFirst() {
+    enqueue("video", "rev-video", 10, attemptCount = 3)
+    enqueue("screenshot", "rev-screen", 20)
+    val notices = mutableListOf<String>()
+    val attempted = mutableListOf<String>()
     val runner = runner(
-      davClient = DavClient { _, _ -> throw AccountTimeoutException() },
-      onFailure = { job, failure -> notices += job.id to failure },
+      davClient = DavClient { _, request ->
+        attempted += request.fileName
+        if (request.fileName == "video.jpg") throw AccountTimeoutException()
+        DavUploadResult(false, false)
+      },
+      onFailure = { _, failure -> notices.add(failure.code) },
     )
+    assertEquals(1, runner.run().completedJobs)
+    assertTrue(notices.isEmpty())
+    assertEquals(JobState.RETRY_WAIT, dao.job("video")?.state)
+    assertEquals(0, dao.queueCounts().failed)
+    clock += 1_000_000
+    enqueue("new", "rev-new", 30)
+    assertEquals(1, runner.run().completedJobs)
+    assertEquals(listOf("video.jpg", "screenshot.jpg", "new.jpg", "video.jpg"), attempted)
+  }
 
-    runner.run()
-
-    assertEquals(JobState.BLOCKED, dao.job("retrying")?.state)
-    runner.run()
-    assertEquals(1, notices.size)
-    assertEquals("retrying", notices.single().first)
-    assertEquals(TransferFailure("timeout", true), notices.single().second)
+  @Test
+  fun connectionFailuresDoNotBurnThroughTheWholeQueue() {
+    repeat(3) { enqueue("job$it", "r$it", it.toLong()) }
+    val result = runner(davClient = DavClient { _, _ -> throw AccountNetworkException() }).run()
+    assertEquals(clock + 30_000, result.retryAt)
+    assertEquals(2, dao.jobCountInStates(listOf(JobState.RETRY_WAIT)))
+    assertEquals(1, dao.jobCountInStates(listOf(JobState.QUEUED)))
   }
 
   @Test
@@ -236,7 +251,7 @@ class QueueDrainRunnerTest {
     enqueue("retrying", "revision-retrying", 10)
     val notices = mutableListOf<String>()
     val runner = runner(
-      davClient = DavClient { _, _ -> throw AccountTimeoutException() },
+      davClient = DavClient { _, _ -> throw DavQuotaException() },
       onFailure = { job, _ -> notices += job.id },
     )
     repeat(3) {
@@ -250,7 +265,7 @@ class QueueDrainRunnerTest {
     assertEquals(listOf("retrying"), notices)
     val detail = RoomEngineView(dao, {}).uploadDetail("retrying")!!
     assertEquals("retrying.jpg", detail["fileName"])
-    assertEquals("The Nextcloud server did not respond in time.", detail["errorMessage"])
+    assertEquals("Nextcloud storage is full.", detail["errorMessage"])
     assertEquals(4, detail["attemptCount"])
     assertEquals(1, dao.retryJob("retrying"))
     assertEquals(0, dao.job("retrying")?.attemptCount)

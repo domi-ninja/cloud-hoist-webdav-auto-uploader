@@ -2,7 +2,7 @@
   "expo": {
     "name": "Cloud Hoist",
     "slug": "cloud-hoist",
-    "version": "2027-5",
+    "version": "2027-6",
     "scheme": "cloud-hoist",
     "platforms": [
       "android"
@@ -12,7 +12,7 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "android": {
-      "versionCode": 20270005,
+      "versionCode": 20270006,
       "package": "ninja.domi.cloudhoist",
       "predictiveBackGestureEnabled": false,
       "blockedPermissions": [

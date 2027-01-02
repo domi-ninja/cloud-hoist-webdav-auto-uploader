@@ -15,40 +15,10 @@ import { RestoreSourcePermission } from "./RestoreSourcePermission";
 type SourceCardProps = {
   snapshot: EngineSnapshot;
   source: SourceSummary;
-  now: number;
   onEdit: () => void;
-  inventoryError?: string;
 };
 
-function sourceStatus(
-  snapshot: EngineSnapshot,
-  source: SourceSummary,
-) {
-  const permissionBlocker = snapshot.blockers.some(
-    (blocker) =>
-      blocker.kind === "permission" && blocker.sourceId === source.id,
-  );
-  const worker = snapshot.worker;
-
-  if (!source.enabled) return null;
-  if (snapshot.engine.state === "paused") return "Uploads paused by you";
-  if (permissionBlocker) return "Permission required";
-  if ((worker.state === "waiting" || worker.state === "stopped") && source.queue?.pending) {
-    return worker.reason;
-  }
-  if (
-    snapshot.worker.state === "scanning" &&
-    (snapshot.worker.scope === "all" || source.kind === "media_store")
-  ) {
-    return "Scanning";
-  }
-  if (snapshot.blockers.some((blocker) => blocker.kind === "network")) {
-    return "Waiting for network";
-  }
-  return null;
-}
-
-export function SourceCard({ snapshot, source, onEdit, inventoryError }: SourceCardProps) {
+export function SourceCard({ snapshot, source, onEdit }: SourceCardProps) {
   const theme = useTheme();
   const [busy, setBusy] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -64,11 +34,9 @@ export function SourceCard({ snapshot, source, onEdit, inventoryError }: SourceC
   const uploading = activeUpload(snapshot);
   const currentFile = uploading?.sourceId === source.id ? uploading.fileName : undefined;
   const complete = source.queue !== undefined && source.queue.pending === 0 && source.queue.failed === 0;
-  const count = complete ? source.queue?.uploaded ?? 0 : source.queue?.pending ?? 0;
-  const status = [
-    sourceStatus(snapshot, source),
-    source.queue?.failed ? `${source.queue.failed} failed` : null,
-  ].filter(Boolean).join(" · ");
+  const pending = source.queue?.pending ?? 0;
+  const count = complete ? source.queue?.uploaded ?? 0 : pending || source.queue?.failed || 0;
+  const status = pending && source.queue?.failed ? `${source.queue.failed} failed` : null;
 
   const run = async (
     command: () => Promise<{ ok: true } | { ok: false; error: EngineError }>,
@@ -123,7 +91,7 @@ export function SourceCard({ snapshot, source, onEdit, inventoryError }: SourceC
               <Icon source="check-circle" size={20} color={theme.colors.primary} />
             ) : null}
             <Text className="shrink-0 text-base text-muted-light dark:text-muted-dark">
-              {count} {count === 1 ? "file" : "files"} {complete ? "done" : "pending"}
+              {count} {count === 1 ? "file" : "files"} {complete ? "done" : pending ? "pending" : "failed"}
             </Text>
           </View>
         </View>
@@ -176,7 +144,6 @@ export function SourceCard({ snapshot, source, onEdit, inventoryError }: SourceC
       <Text className="text-base text-muted-light dark:text-muted-dark">
         → {source.remotePath}
       </Text>
-      {inventoryError ? <Text accessibilityLiveRegion="polite" className="text-base text-red-700 dark:text-red-300">{inventoryError}</Text> : null}
       {error ? (
         <Text
           accessibilityLiveRegion="polite"

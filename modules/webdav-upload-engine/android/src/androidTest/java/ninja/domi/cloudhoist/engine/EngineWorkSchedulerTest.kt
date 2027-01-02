@@ -56,6 +56,17 @@ class EngineWorkSchedulerTest {
   }
 
   @Test
+  fun delayedRetryLeavesTheUploadSlotFreeForNewFiles() {
+    scheduler.scheduleRetry(System.currentTimeMillis() + 3_600_000)
+    assertEquals(1, activeWork(EngineWorkScheduler.RETRY_WORK).size)
+    assertTrue(activeWork(EngineWorkScheduler.QUEUE_DRAIN_WORK).isEmpty())
+    scheduler.requestQueueDrain()
+    assertEquals(0L, activeWork(EngineWorkScheduler.QUEUE_DRAIN_WORK).single().initialDelayMillis)
+    scheduler.pause()
+    assertTrue(activeWork(EngineWorkScheduler.RETRY_WORK).isEmpty())
+  }
+
+  @Test
   fun queueDrainIsUniqueAndUsesGlobalConstraints() {
     scheduler.requestQueueDrain()
     scheduler.requestQueueDrain()

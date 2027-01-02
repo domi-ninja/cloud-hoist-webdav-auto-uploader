@@ -209,10 +209,12 @@ export const uploadDetailSchema = z.object({
 });
 
 export const unresolvedFailureSchema = z.object({
+  fileName: z.string(),
+  sourceName: z.string(),
   id: z.string().min(1),
   code: z.string().min(1),
   message: z.string(),
-  jobId: z.string().min(1).nullable(),
+  jobId: z.string().min(1),
   occurredAt: z.string().datetime(),
   retryable: z.boolean(),
 });

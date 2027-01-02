@@ -130,7 +130,7 @@ export default function HomeScreen() {
           <View className="mb-2 gap-2">
             <ScreenHeader title="Backups" account={snapshot?.account} />
             {snapshot ? (
-              <UploadControls snapshot={snapshot} now={now} onError={setErrorMessage} onScanned={() => media.refetch()} />
+              <UploadControls showShortcuts snapshot={snapshot} now={now} onError={setErrorMessage} onScanned={() => media.refetch()} />
             ) : <LoadingState label="Loading backups…" />}
             {errorMessage || snapshotError ? (
               <ErrorNotice

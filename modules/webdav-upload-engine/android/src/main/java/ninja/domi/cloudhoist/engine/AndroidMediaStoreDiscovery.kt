@@ -75,7 +75,10 @@ class AndroidMediaStoreDiscovery(
           )
           add(item)
         }
-      }
+      } ?: throw SourceAccessException(
+        SourceAccessBlocker.FOLDER_UNAVAILABLE,
+        "Android couldn't list media in this folder.",
+      )
     }
 
   }

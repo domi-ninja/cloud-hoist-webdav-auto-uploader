@@ -41,12 +41,15 @@ class SourceRevisionRecorder(
     requireExisting: Boolean = false,
   ): DiscoveryRecordResult {
     val discoveredAt = now()
+    // A successful limited listing defines what Android currently allows us
+    // to back up. Keep unseen revisions so selecting them again restores work.
+    val reconcile = queueNewRevisions && permissionAccess != MediaPermissionAccess.DENIED
     fun writes(current: SourceEntity, added: List<DiscoveredFile>) = added
       .sortedWith(compareBy(DiscoveredFile::modifiedAtEpochSeconds, DiscoveredFile::providerId))
       .map { pendingWrite(current, it, queueNewRevisions, discoveredAt) }
 
     val counts = if (requireExisting) {
-      dao.recordExistingDiscovery(source.id, discoveredAt, queueNewRevisions && files.isNotEmpty()) { current ->
+      dao.recordExistingDiscovery(source.id, discoveredAt, reconcile) { current ->
         // The read, presence updates and new jobs share the scan transaction.
         val previous = current.lastScanAt?.let { dao.currentRevisions(current.id, it) }.orEmpty()
           .associateBy { RevisionKey(it.providerId, it.relativePath, it.byteCount, it.modifiedAt) }
@@ -62,7 +65,7 @@ class SourceRevisionRecorder(
         writes(current, added)
       } ?: throw EngineSourceNotFoundException(source.id)
     } else {
-      dao.recordDiscovery(source.copy(lastScanAt = discoveredAt, blockerCode = null), writes(source, files))
+      dao.recordDiscovery(source.copy(lastScanAt = discoveredAt, blockerCode = null), writes(source, files), reconcile)
     }
     counts.superseded.forEach(onSuperseded)
     return DiscoveryRecordResult(

@@ -107,8 +107,8 @@ class RoomEngineViewTest {
     assertEquals("uploading", worker["state"])
     assertEquals(20L, worker["bytesSent"])
     val blockers = snapshot["blockers"] as List<*>
-    assertTrue(blockers.any { (it as Map<*, *>)["jobId"] == "blocked" })
-    assertEquals("blocked", (snapshot["engine"] as Map<*, *>)["state"])
+    assertTrue(blockers.isEmpty())
+    assertEquals("running", (snapshot["engine"] as Map<*, *>)["state"])
   }
 
   @Test
@@ -123,6 +123,20 @@ class RoomEngineViewTest {
     val source = (snapshot["sources"] as List<*>).single() as Map<*, *>
     assertEquals(2001, (source["queue"] as Map<*, *>)["pending"])
     assertEquals(100, (snapshot["recentJobs"] as List<*>).size)
+  }
+
+  @Test
+  fun failuresListMatchesTheCountEvenOutsideRecentHistory() {
+    enqueue("old", JobState.BLOCKED, 1, 30, error = "quota")
+    enqueue("auto", JobState.RETRY_WAIT, 2, 30, error = "timeout")
+    repeat(101) { enqueue("done$it", JobState.COMPLETED, 10L + it, 30, completedAt = 200) }
+    val view = RoomEngineView(dao, {})
+    val failure = view.unresolvedFailures().single()
+    assertEquals("old.jpg", failure["fileName"])
+    assertEquals("Camera", failure["sourceName"])
+    assertEquals(dao.queueCounts().failed, view.unresolvedFailures().size)
+    dao.setSourceEnabled("source", false)
+    assertTrue(view.unresolvedFailures().isEmpty())
   }
 
   @Test
@@ -225,7 +239,7 @@ class RoomEngineViewTest {
     )
     assertTrue((snapshot["blockers"] as List<*>).isEmpty())
     assertEquals("running", (snapshot["engine"] as Map<*, *>)["state"])
-    assertEquals("Nextcloud server error · will retry automatically", (snapshot["worker"] as Map<*, *>)["reason"])
+    assertEquals("1 file pending", (snapshot["worker"] as Map<*, *>)["reason"])
     clock = 600L
     val ready = view.snapshot(CONNECTED_ACCOUNT, SchedulerStatus(), waitingReason = null)
     assertEquals("stopped", (ready["worker"] as Map<*, *>)["state"])
@@ -276,7 +290,7 @@ class RoomEngineViewTest {
       CONNECTED_ACCOUNT, SchedulerStatus(),
       queueDrain = QueueDrainStatus(state = WorkInfo.State.ENQUEUED),
     )
-    assertEquals("Uploads scheduled", (scheduled["worker"] as Map<*, *>)["reason"])
+    assertEquals("Uploads queued", (scheduled["worker"] as Map<*, *>)["reason"])
   }
 
   @Test

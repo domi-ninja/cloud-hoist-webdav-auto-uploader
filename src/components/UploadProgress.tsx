@@ -3,7 +3,8 @@ import { Text, View } from "react-native";
 import { useTheme } from "react-native-paper";
 
 import type { EngineSnapshot } from "../../modules/webdav-upload-engine";
-import { IconAction } from "./ui";
+import { useRouter } from "expo-router";
+import { ActionButton, IconAction } from "./ui";
 import { ActiveUpload } from "./ActiveUpload";
 import { activeUpload, engineStatus, uploadProgress, uploadRemainingTime } from "@/lib/upload-status";
 
@@ -22,6 +23,13 @@ export function UploadProgress({
 }) {
   const { uploaded, total, fraction } = uploadProgress(snapshot);
   const theme = useTheme();
+  const router = useRouter();
+  const status = engineStatus(snapshot, now);
+  const failed = snapshot.queue.failed;
+  const failures = failed > 0 ? (
+    <ActionButton label={`View ${failed} failed ${failed === 1 ? "upload" : "uploads"}`}
+      compact tone="danger" onPress={() => router.navigate("/failed-uploads")} />
+  ) : null;
   const label = `${uploaded}/${total} ${total === 1 ? "file" : "files"} uploaded`;
   const uploading = activeUpload(snapshot);
   const remainingTime = uploadRemainingTime(snapshot);
@@ -39,13 +47,16 @@ export function UploadProgress({
 
   if (snapshot.queue.queued + snapshot.queue.uploading === 0) {
     return (
-      <View className="flex-row items-center gap-2">
-        {leadingAction}
-        <Text accessibilityLiveRegion="polite" className="flex-1 text-base text-ink-light dark:text-ink-dark">
-          {engineStatus(snapshot, now)}
-        </Text>
-        {rescan}
-      </View>
+      <>
+        <View className="flex-row items-center gap-2">
+          {leadingAction}
+          <View className="flex-1">
+            {status ? <Text accessibilityLiveRegion="polite" className="text-base text-ink-light dark:text-ink-dark">{status}</Text> : failures}
+          </View>
+          {rescan}
+        </View>
+        {status ? failures : null}
+      </>
     );
   }
 
@@ -77,8 +88,9 @@ export function UploadProgress({
         accessibilityLiveRegion="polite"
         className="text-base text-muted-light dark:text-muted-dark"
       >
-        {engineStatus(snapshot, now)}
+        {status}
       </Text>}
+      {failures}
     </View>
   );
 }

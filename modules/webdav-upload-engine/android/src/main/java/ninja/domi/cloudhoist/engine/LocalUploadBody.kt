@@ -10,9 +10,9 @@ import okhttp3.RequestBody
 import okio.BufferedSink
 
 internal enum class LocalFileProblem(val code: String, val message: String, val rescan: Boolean = false) {
-  MISSING("local_not_found", "Android couldn't find this file when the upload started."),
+  MISSING("local_not_found", "Android couldn't find this file when the upload started.", true),
   ACCESS("local_access", "Android denied Cloud Hoist access to this file."),
-  OPEN("local_open", "Android couldn't open this file for upload."),
+  OPEN("local_open", "Android couldn't open this file for upload.", true),
   READ("local_read", "Cloud Hoist opened this file but couldn't finish reading it."),
   SIZE("local_size", "Android reported an invalid file size.", true),
   SHORT("local_short", "Cloud Hoist reached the end of this file before reading its full size.", true),

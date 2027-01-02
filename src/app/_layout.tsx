@@ -89,6 +89,7 @@ export default function RootLayout() {
                 }}
               />
               <Tabs.Screen name="activity" options={{ href: null }} />
+              <Tabs.Screen name="failed-uploads" options={{ href: null }} />
               <Tabs.Screen name="upload-failure" options={{ href: null }} />
               <Tabs.Screen
                 name="settings"

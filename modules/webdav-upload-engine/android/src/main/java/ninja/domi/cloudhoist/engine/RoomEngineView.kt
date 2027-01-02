@@ -28,7 +28,7 @@ class RoomEngineView(
     queueDrain: QueueDrainStatus = QueueDrainStatus(),
   ): Map<String, Any?> {
     val jobs = dao.recentJobViews()
-    val blockers = blockers(account, jobs)
+    val blockers = blockers(account)
     val running = jobs.firstOrNull { it.state == JobState.RUNNING }
     val queue = dao.queueCounts()
     val batch = overallUploadProgress(queue)
@@ -96,16 +96,18 @@ class RoomEngineView(
     )
   }
 
-  fun unresolvedFailures(): List<Map<String, Any?>> = dao.unresolvedJobs()
+  fun unresolvedFailures(): List<Map<String, Any?>> = dao.failedUploads()
     .map { job ->
       val code = job.lastErrorCode ?: "unknown"
       mapOf(
         "id" to "failure-${job.id}",
         "code" to code,
-        "message" to uploadFailureMessage(code),
+        "fileName" to job.fileName,
+        "sourceName" to job.sourceName,
+        "message" to uploadFailureMessage(code, job.byteCount),
         "jobId" to job.id,
-        "occurredAt" to instant(job.startedAt ?: job.createdAt),
-        "retryable" to (job.state == JobState.RETRY_WAIT),
+        "occurredAt" to instant(job.createdAt),
+        "retryable" to false,
       )
     }
 
@@ -207,7 +209,6 @@ class RoomEngineView(
 
   private fun blockers(
     account: Map<String, Any?>,
-    jobs: List<UploadJobView>,
   ): List<Map<String, Any?>> = buildList {
     if (account["status"] == "not_configured") {
       add(
@@ -233,17 +234,6 @@ class RoomEngineView(
           "kind" to "permission",
           "sourceId" to source.id,
           "permission" to if (source.kind == "saf") "folder" else "media",
-        ),
-      )
-    }
-    jobs.filter { it.state == JobState.BLOCKED }.forEach { job ->
-      val code = job.lastErrorCode ?: "blocked"
-      add(
-        mapOf(
-          "kind" to "job",
-          "jobId" to job.id,
-          "code" to code,
-          "message" to uploadFailureMessage(code, job.byteCount),
         ),
       )
     }
@@ -309,25 +299,16 @@ class RoomEngineView(
         "startedAt" to scheduler.lastScanRequestedAt,
       )
     scheduler.pausedAt == null && dao.pendingWorkCount() > 0 -> when {
-      queueDrain.state == null -> queueDrain.workerMap(now())
       waitingReason != null -> mapOf("state" to "waiting", "reason" to waitingReason)
-      dao.eligibleJobCount(now()) == 0 && dao.nextRetryJob() != null -> mapOf(
-        "state" to "waiting",
-        "reason" to retryReason(dao.nextRetryJob()?.lastErrorCode),
-      )
+      dao.eligibleJobCount(now()) == 0 && dao.nextRetryJob() != null -> {
+        val count = dao.pendingWorkCount()
+        val label = if (count == 1) "1 file pending" else "$count files pending"
+        mapOf("state" to "waiting", "reason" to label)
+      }
       else -> queueDrain.workerMap(now())
     }
     scheduler.pausedAt == null -> mapOf("state" to "idle")
     else -> mapOf("state" to "idle")
-  }
-
-  private fun retryReason(code: String?): String = when (code) {
-    "network", "dns", "connection_refused" -> "Cannot reach Nextcloud · will retry automatically"
-    "timeout" -> "Nextcloud did not respond · will retry automatically"
-    "server" -> "Nextcloud server error · will retry automatically"
-    "rate_limited" -> "Nextcloud is limiting uploads · will retry automatically"
-    "remote_locked" -> "File is locked on Nextcloud · will retry automatically"
-    else -> "Upload interrupted · will retry automatically"
   }
 
   private fun confirmedBytes(job: UploadJobView): Long = minOf(

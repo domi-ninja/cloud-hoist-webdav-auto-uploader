@@ -13,7 +13,6 @@ import {
   useEngineSnapshot,
   useFileInventoryPages,
   useRemoteThumbnail,
-  useUnresolvedFailures,
 } from "@/lib/engine-query";
 import { formatBytes, formatRelativeTime } from "@/lib/format";
 import { useNow } from "@/lib/use-now";
@@ -69,7 +68,7 @@ function transferText(entry: FileInventoryEntry, now: number) {
     case "uploaded":
       return `Uploaded ${formatRelativeTime(entry.transfer.uploadedAt, now)}`;
     case "failed":
-      return entry.transfer.retryable ? "Waiting to retry" : null;
+      return entry.transfer.retryable ? "Pending" : null;
     default:
       return null;
   }
@@ -108,7 +107,7 @@ const FileRow = memo(function FileRow({
   now: number;
 }) {
   const transfer = transferText(entry, now);
-  const failure = entry.transfer?.status === "failed" ? entry.transfer.message ?? "Upload failed" : null;
+  const failure = entry.transfer?.status === "failed" && !entry.transfer.retryable ? entry.transfer.message ?? "Upload failed" : null;
   const router = useRouter();
   return (
     <Pressable
@@ -133,7 +132,7 @@ const FileRow = memo(function FileRow({
         >
           {entry.fileName}
         </Text>
-        {failure ? <Text className="text-base text-red-700 dark:text-red-300">{failure}</Text> : null}
+        {failure ? <Text className="text-base text-red-700 dark:text-red-300">Upload failed</Text> : null}
         {transfer ? (
           <Text className="text-base text-muted-light dark:text-muted-dark">
             {transfer}
@@ -149,7 +148,6 @@ export default function StatusScreen() {
   const [editingSourceId, setEditingSourceId] = useState<string>();
   const focused = usePathname() === "/status";
   const snapshot = useEngineSnapshot();
-  const failures = useUnresolvedFailures(focused);
   const [statusFilter, setStatusFilter] =
     useState<FileInventoryFilter["status"]>("all");
   const [sourceFilter, setSourceFilter] = useState<string | null>(null);
@@ -169,34 +167,13 @@ export default function StatusScreen() {
   );
   const [errorMessage, setErrorMessage] = useState<string>();
   const [refreshing, setRefreshing] = useState(false);
-  const [retrying, setRetrying] = useState(false);
   const now = useNow();
   const allItems = useMemo(
     () => inventory.data?.pages.flatMap((page) => page.items) ?? [],
     [inventory.data],
   );
-  const inventoryErrors = inventory.data?.pages[0]?.errors ?? [];
+  const incompleteList = inventory.isError || Boolean(inventory.data?.pages[0]?.errors.length);
   const blockers = attentionBlockers(snapshot.data?.blockers ?? []).filter((blocker) => blocker.kind !== "job" && blocker.kind !== "permission");
-  const actionableFailures = failures.data?.filter((failure) => !failure.retryable);
-  const hasFailures = Boolean(actionableFailures?.length);
-
-  const retryFailed = async () => {
-    setRetrying(true);
-    setErrorMessage(undefined);
-    try {
-      const result = await webDavUploadEngine.retryFailed();
-      if (!result.ok) setErrorMessage(result.error.message);
-      await Promise.all([
-        failures.refetch(),
-        snapshot.refetch(),
-        inventory.refetch(),
-      ]);
-    } catch {
-      setErrorMessage("Could not retry uploads. Please try again.");
-    } finally {
-      setRetrying(false);
-    }
-  };
 
   const refresh = async () => {
     setRefreshing(true);
@@ -211,7 +188,6 @@ export default function StatusScreen() {
         ...(snapshot.data?.account.status === "connected"
           ? [inventory.refetch()]
           : []),
-        failures.refetch(),
       ]);
     } catch {
       setErrorMessage("Could not refresh files. Please try again.");
@@ -247,43 +223,33 @@ export default function StatusScreen() {
             {snapshot.data && activeSourceFirst(snapshot.data).map((source) => (
               <Animated.View key={source.id} layout={LinearTransition.duration(250).reduceMotion(ReduceMotion.System)}>
               <SourceCard source={source} snapshot={snapshot.data!}
-                now={now} inventoryError={inventoryErrors.find((error) => error.sourceId === source.id)?.message}
                 onEdit={() => setEditingSourceId(source.id)} />
               </Animated.View>
             ))}
-            {snapshot.isLoading || inventory.isLoading ? (
+            {snapshot.isLoading ? (
               <Text
                 accessibilityLiveRegion="polite"
                 className="text-base text-muted-light dark:text-muted-dark"
               >
-                Loading files…
+                Loading backups…
               </Text>
             ) : null}
-            {snapshot.error || inventory.error || errorMessage ? (
+            {snapshot.error || errorMessage ? (
               <Text
                 accessibilityLiveRegion="polite"
                 className="text-base text-red-700 dark:text-red-300"
               >
-                {errorMessage ?? "The file inventory could not be loaded."}
+                {errorMessage ?? "Couldn’t load backup folders."}
               </Text>
             ) : null}
-            {blockers.length || hasFailures ? (
+            {blockers.length ? (
               <View className="gap-2">
                 <View className="flex-row flex-wrap items-center justify-between gap-2">
                   <Text className="text-base font-semibold text-ink-light dark:text-ink-dark">
                     Needs attention
                   </Text>
-                  {hasFailures ? (
-                    <IconAction
-                      icon="reload"
-                      disabled={retrying}
-                      label={retrying ? "Retrying…" : "Retry failed"}
-                      onPress={() => void retryFailed()}
-                      tone="primary"
-                    />
-                  ) : null}
                 </View>
-                {blockers.length ? <Panel>
+                <Panel>
                   {blockers.map((blocker, index) => {
                     return (
                       <Fragment key={`${blocker.kind}-${index}`}>
@@ -308,8 +274,7 @@ export default function StatusScreen() {
                       </Fragment>
                     );
                   })}
-                </Panel> : null}
-                {hasFailures ? <ActionButton label="Show failed files" onPress={() => { setStatusFilter("failed"); setSourceFilter(null); }} /> : null}
+                </Panel>
               </View>
             ) : null}
             <View className="mt-2 gap-2">
@@ -331,6 +296,15 @@ export default function StatusScreen() {
                   onPress={() => setFiltersOpen(!filtersOpen)}
                 />
               </View>
+              {incompleteList ? (
+                <View className="flex-row items-center gap-2">
+                  <Text className="flex-1 text-base text-muted-light dark:text-muted-dark">
+                    Couldn’t refresh the full file list from Nextcloud.
+                  </Text>
+                  <ActionButton label="Try again" compact loading={inventory.isFetching}
+                    disabled={inventory.isFetching} onPress={() => void inventory.refetch()} />
+                </View>
+              ) : null}
               {filtersOpen ? (
                 <>
                   <SegmentedButtons
@@ -388,7 +362,7 @@ export default function StatusScreen() {
           </View>
         }
         ListEmptyComponent={
-          !inventory.isLoading ? (
+          incompleteList || snapshot.isLoading || snapshot.isError ? null : !inventory.isLoading ? (
             <Text className="text-base text-muted-light dark:text-muted-dark">
               {filtered
                 ? "No matching files found."

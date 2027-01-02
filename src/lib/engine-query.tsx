@@ -152,6 +152,8 @@ export function useUnresolvedFailures(enabled = true) {
     enabled,
     queryKey: [...engineKey, "failures"],
     queryFn: () => webDavUploadEngine.getUnresolvedFailures(),
+    staleTime: 0,
+    refetchInterval: enabled ? 5_000 : false,
   });
 }
 

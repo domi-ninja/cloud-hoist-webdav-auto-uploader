@@ -38,10 +38,8 @@ export function engineStatus(snapshot: EngineSnapshot, now: number) {
   if (snapshot.sources.every((source) => !source.enabled)) {
     return "All backup folders are disabled";
   }
-  if (snapshot.queue.failed) {
-    return `${snapshot.queue.failed} ${snapshot.queue.failed === 1 ? "file could" : "files could"} not be uploaded`;
-  }
-  if (snapshot.queue.queued) return "Uploads have not started";
+  if (snapshot.queue.queued) return "Uploads queued";
+  if (snapshot.queue.failed) return null;
   if (snapshot.queue.uploaded) return "All files uploaded";
   if (snapshot.scheduler.lastScanCompletedAt) {
     return `Last scan ${formatRelativeTime(snapshot.scheduler.lastScanCompletedAt, now)}`;

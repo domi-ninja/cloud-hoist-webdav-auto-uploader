@@ -254,10 +254,12 @@ class InventoryFilterRecord : Record {
 data class InventoryFilter(val sourceId: String? = null, val status: String = "all") {
   fun matches(item: Map<String, Any?>): Boolean {
     if (sourceId != null && item["sourceId"] != sourceId) return false
-    val transfer = (item["transfer"] as? Map<*, *>)?.get("status")
+    val details = item["transfer"] as? Map<*, *>
+    val transfer = details?.get("status")
+    val retrying = transfer == "failed" && details["retryable"] == true
     return when (status) {
-      "pending" -> transfer == "queued" || transfer == "uploading"
-      "failed" -> transfer == "failed"
+      "pending" -> transfer == "queued" || transfer == "uploading" || retrying
+      "failed" -> transfer == "failed" && !retrying
       "uploaded" -> transfer == "uploaded"
       else -> true
     }

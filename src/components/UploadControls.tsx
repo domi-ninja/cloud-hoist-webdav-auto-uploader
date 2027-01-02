@@ -6,10 +6,11 @@ import { UploadProgress } from "./UploadProgress";
 import { useEngineSnapshot } from "@/lib/engine-query";
 
 /** One set of upload controls shared by Backups and Status. */
-export function UploadControls({ snapshot, now, onError, onScanned }: {
+export function UploadControls({ snapshot, now, onError, onScanned, showShortcuts }: {
   snapshot: EngineSnapshot;
   now: number;
   onError: (message: string | undefined) => void;
+  showShortcuts?: boolean;
   onScanned?: () => Promise<unknown>;
 }) {
   const router = useRouter();
@@ -52,9 +53,17 @@ export function UploadControls({ snapshot, now, onError, onScanned }: {
       {snapshot.worker.state === "waiting" && snapshot.worker.reason === "Destination change unfinished" ? (
         <ActionButton label="Continue destination change" onPress={() => router.navigate("/settings")} />
       ) : null}
-      {connected && snapshot.blockers.length ? (
-        <ActionButton label={`${snapshot.blockers.length} ${snapshot.blockers.length === 1 ? "issue" : "issues"}`}
-          tone="danger" onPress={() => router.navigate("/status")} />
+      {snapshot.worker.state === "waiting" && snapshot.worker.reason === "Background uploads are restricted" ? (
+        <ActionButton label="Open battery settings" onPress={async () => {
+          const result = await webDavUploadEngine.openBackgroundSettings();
+          if (!result.ok) onError("Battery settings could not be opened.");
+        }} />
+      ) : null}
+      {showShortcuts && connected && snapshot.blockers.some((item) => item.kind === "permission") ? (
+        <ActionButton label="Restore folder access" onPress={() => router.navigate("/status")} />
+      ) : null}
+      {showShortcuts && snapshot.blockers.some((item) => item.kind === "account") && snapshot.account.status !== "not_configured" ? (
+        <ActionButton label="Open account settings" onPress={() => router.navigate({ pathname: "/settings", params: { account: "open" } })} />
       ) : null}
     </Panel>
   );

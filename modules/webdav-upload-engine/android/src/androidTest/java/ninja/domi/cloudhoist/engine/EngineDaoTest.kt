@@ -649,7 +649,7 @@ class EngineDaoTest {
   }
 
   @Test
-  fun changedSizeReplacesOnlyTheSameFileAndPath() {
+  fun completeScansRetireMissingPathsAndRequeueReturningFiles() {
     val original = discoveredFile("provider-1", "photo.jpg", 10, 100)
     val moved = original.copy(fileName = "other.jpg")
     val different = original.copy(providerId = "other", localUri = "content://fixture/other")
@@ -659,10 +659,35 @@ class EngineDaoTest {
     val oldId = dao.localInventory().single { it.localUri == original.localUri && it.localRelativePath == "photo.jpg" }.jobId!!
     recorder.record(source(), listOf(original.copy(byteCount = 11)), true)
     assertEquals(JobState.CANCELLED, dao.job(oldId)?.state)
-    assertEquals(3, dao.pendingWorkCount())
+    assertEquals(1, dao.pendingWorkCount())
     recorder.record(source(), listOf(original), true)
     assertEquals(JobState.QUEUED, dao.job(oldId)?.state)
+    assertEquals(1, dao.pendingWorkCount())
+  }
+
+  @Test
+  fun limitedPhotoAccessParksUnseenFilesAndRestoresTheirJobsWhenSelectedAgain() {
+    var clock = 100L
+    val recorder = SourceRevisionRecorder(dao, now = { ++clock })
+    val files = List(4) { discoveredFile("p$it", "$it.jpg", 10, 1) }
+    recorder.record(source(), files, true)
+    val first = dao.claimNext(++clock, "a")!!
+    dao.blockClaim(first.id, "a", "local_missing", "local_missing")
+    dao.retryClaim(dao.claimNext(++clock, "b")!!.id, "b", clock + 500, "timeout")
+    dao.completeClaim(dao.claimNext(++clock, "c")!!.id, "c", clock)
+    recorder.record(source(), emptyList(), true, MediaPermissionAccess.PARTIAL, requireExisting = true)
+    assertEquals(0, dao.pendingWorkCount())
+    assertTrue(dao.failedUploads().isEmpty())
+    assertEquals(4, dao.jobCount())
+    assertEquals(3, recorder.record(source(), files, true, MediaPermissionAccess.PARTIAL, requireExisting = true).jobsAdded)
+    assertEquals(JobState.QUEUED, dao.job(first.id)?.state)
+    recorder.record(source(), emptyList(), true, MediaPermissionAccess.FULL, requireExisting = true)
+    assertTrue(dao.failedUploads().isEmpty())
+    assertEquals(0, dao.pendingWorkCount())
+    assertEquals(1, dao.queueCounts().uploaded)
+    assertEquals(3, recorder.record(source(), files, true, requireExisting = true).jobsAdded)
     assertEquals(3, dao.pendingWorkCount())
+    assertEquals(4, dao.jobCount())
   }
 
   @Test
@@ -700,10 +725,9 @@ class EngineDaoTest {
     val result = recorder.record(source(), next, true, requireExisting = true)
     assertEquals(1, result.jobsAdded)
     assertEquals(1000, dao.localInventory().size)
-    // A missing file keeps its queued attempt. Only the replaced size is obsolete.
-    assertEquals(1001, dao.pendingWorkCount())
-    assertEquals(1, dao.jobCountInStates(listOf(JobState.CANCELLED)))
-    assertEquals(1, recorder.record(source(), files, true, requireExisting = true).jobsAdded)
+    assertEquals(1000, dao.pendingWorkCount())
+    assertEquals(2, dao.jobCountInStates(listOf(JobState.CANCELLED)))
+    assertEquals(2, recorder.record(source(), files, true, requireExisting = true).jobsAdded)
     assertEquals(1001, dao.pendingWorkCount())
   }
 

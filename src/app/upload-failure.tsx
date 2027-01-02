@@ -6,11 +6,12 @@ import { Icon } from "react-native-paper";
 import { SafeAreaView } from "react-native-safe-area-context";
 import webDavUploadEngine from "../../modules/webdav-upload-engine";
 import { ActionButton, ErrorNotice, IconAction, LoadingState, Panel } from "@/components/ui";
+import { useEngineSnapshot } from "@/lib/engine-query";
 import { formatBytes } from "@/lib/format";
 import { uploadDetailPollInterval } from "@/lib/engine-polling";
 
 type FileParams = {
-  jobId?: string; sourceId?: string; fileName?: string; sourceName?: string;
+  fromFailures?: string; jobId?: string; sourceId?: string; fileName?: string; sourceName?: string;
   relativePath?: string; remotePath?: string; localUri?: string; mimeType?: string;
   modifiedAt?: string; presence?: string; byteCount?: string;
 };
@@ -44,7 +45,8 @@ export default function UploadFailureScreen() {
   const relativePath = params.relativePath ?? job?.relativePath;
   const remoteAvailable = params.presence === "both" || params.presence === "remote_only" || job?.state === "completed";
   const localAvailable = localUri && localUri !== failedLocalUri;
-  const image = mimeType?.startsWith("image/") && Boolean(localUri || remoteAvailable);
+  const image = mimeType?.startsWith("image/") && Boolean(localUri || remoteAvailable)
+    && !(job?.state === "blocked" && failedLocalUri && !remoteAvailable);
   const remote = useQuery({
     queryKey: ["remote-image", sourceId, relativePath, params.modifiedAt ?? job?.uploadedAt],
     enabled: Boolean(image && !localAvailable && remoteAvailable && sourceId && relativePath),
@@ -58,13 +60,16 @@ export default function UploadFailureScreen() {
   });
   const imageUri = localAvailable ? localUri : remote.data;
   const state = job?.state;
-  const failed = state === "blocked" || state === "retry_wait";
+  const failed = state === "blocked";
   const uploaded = state === "completed" || !jobId && (params.presence === "both" || params.presence === "remote_only");
   const status = uploaded ? "Backed up to Nextcloud" : state === "running" ? "Uploading"
-    : state === "queued" ? "Queued for upload" : state === "retry_wait" ? "Waiting to retry"
+    : state === "queued" ? "Queued for upload" : state === "retry_wait" ? "Pending upload"
     : state === "blocked" ? "Upload failed" : state === "cancelled" ? "Upload cancelled"
     : jobId ? "File details" : "On phone only";
   const missingFromScan = job?.missingFromScanAt;
+  const { data: snapshot } = useEngineSnapshot();
+  const accountBlocked = snapshot?.blockers.some((item) => item.kind === "account");
+  const folderBlocked = snapshot?.blockers.some((item) => item.kind === "permission" && item.sourceId === sourceId);
   const retry = async () => {
     if (!jobId) return;
     setRetrying(true);
@@ -87,7 +92,7 @@ export default function UploadFailureScreen() {
   return (
     <SafeAreaView className="flex-1 bg-canvas-light dark:bg-canvas-dark">
       <View className="flex-row items-center gap-2 p-2">
-        <IconAction icon="arrow-left" label="Back to Status" onPress={() => router.replace("/status")} />
+        <IconAction icon="arrow-left" label={params.fromFailures ? "Back to failed uploads" : "Back to Status"} onPress={() => router.replace(params.fromFailures ? "/failed-uploads" : "/status")} />
         <Text numberOfLines={2} accessibilityRole="header" className="min-w-0 flex-1 text-base font-semibold text-ink-light dark:text-ink-dark">{fileName ?? "File details"}</Text>
       </View>
       {detail.isLoading && !hasFile ? <LoadingState label="Loading file…" /> : null}
@@ -131,8 +136,14 @@ export default function UploadFailureScreen() {
                   </Text>
                 ) : null}
                 {error ? <Text accessibilityLiveRegion="polite" className="text-base text-red-700 dark:text-red-300">{error}</Text> : null}
-                <ActionButton icon="reload" label={missingFromScan ? "Scan folder again" : "Retry this file"}
-                  loading={retrying} disabled={retrying} onPress={() => void retry()} />
+                {accountBlocked ? (
+                  <ActionButton label="Open account settings" onPress={() => router.navigate({ pathname: "/settings", params: { account: "open" } })} />
+                ) : folderBlocked ? (
+                  <ActionButton label="Restore folder access" onPress={() => router.navigate("/status")} />
+                ) : (
+                  <ActionButton icon="reload" label={missingFromScan ? "Scan folder again" : "Retry this file"}
+                    loading={retrying} disabled={retrying} onPress={() => void retry()} />
+                )}
               </>
             ) : null}
             {showDetails ? (

@@ -37,6 +37,11 @@ data class DiscoveryWriteCounts(
   val superseded: List<UploadJobEntity> = emptyList(),
 )
 
+data class FailedUpload(
+  val id: String, val fileName: String, val sourceName: String,
+  val createdAt: Long, val lastErrorCode: String?, val byteCount: Long,
+)
+
 data class UploadJobView(
   val id: String,
   val sourceId: String,
@@ -278,7 +283,17 @@ interface EngineDao {
   """)
   fun recentUploadTimings(cutoff: Long): List<UploadTiming>
 
-  @Query("SELECT * FROM upload_jobs WHERE state IN ('blocked', 'retry_wait') ORDER BY createdAt ASC, id ASC")
+  @Query("""
+    SELECT j.id, j.remoteFileName AS fileName, j.createdAt, j.lastErrorCode,
+      s.name AS sourceName, r.byteCount
+    FROM upload_jobs j JOIN sources s ON s.id = j.sourceId
+    JOIN local_revisions r ON r.id = j.revisionId
+    WHERE s.enabled = 1 AND j.state = 'blocked'
+    ORDER BY s.name, j.remoteFileName, j.id
+  """)
+  fun failedUploads(): List<FailedUpload>
+
+  @Query("SELECT * FROM upload_jobs WHERE state IN ('blocked', 'retry_wait') AND sourceId IN (SELECT id FROM sources WHERE enabled = 1) ORDER BY createdAt ASC, id ASC")
   fun unresolvedJobs(): List<UploadJobEntity>
 
   @Query(
@@ -410,7 +425,8 @@ interface EngineDao {
           upload_jobs.state = 'queued'
           OR (upload_jobs.state = 'retry_wait' AND upload_jobs.retryAt <= :now)
         )
-      ORDER BY upload_jobs.createdAt ASC, upload_jobs.id ASC
+      ORDER BY CASE WHEN upload_jobs.state = 'queued' THEN 0 ELSE 1 END,
+        upload_jobs.retryAt ASC, upload_jobs.createdAt ASC, upload_jobs.id ASC
       LIMIT 1
     )
     AND (state = 'queued' OR (state = 'retry_wait' AND retryAt <= :now))
@@ -480,9 +496,6 @@ interface EngineDao {
   @Query("UPDATE accounts SET blockerCode = :blockerCode WHERE id = :accountId")
   fun markAccountBlocked(accountId: String, blockerCode: String): Int
 
-  @Query("UPDATE sources SET blockerCode = :blockerCode WHERE id = :sourceId")
-  fun markSourceBlocked(sourceId: String, blockerCode: String): Int
-
   @Query("DELETE FROM upload_jobs WHERE state = 'completed' AND completedAt < :cutoff")
   fun deleteCompletedBefore(cutoff: Long): Int
 
@@ -500,7 +513,7 @@ interface EngineDao {
     UPDATE upload_jobs
     SET state = 'queued', retryAt = NULL, blockerCode = NULL, lastErrorCode = NULL, attemptCount = 0,
       inBatch = CASE WHEN state = 'blocked' THEN 0 ELSE inBatch END
-    WHERE (state = 'blocked' OR state = 'retry_wait')
+    WHERE state = 'blocked'
       AND accountId IN (SELECT id FROM accounts WHERE blockerCode IS NULL)
       AND sourceId IN (SELECT id FROM sources WHERE enabled = 1 AND blockerCode IS NULL)
     """,
@@ -542,18 +555,6 @@ interface EngineDao {
   }
 
   @Transaction
-  fun blockSourceClaim(
-    jobId: String,
-    claimToken: String,
-    sourceId: String,
-    blockerCode: String,
-    errorCode: String,
-  ): Boolean {
-    if (blockClaim(jobId, claimToken, blockerCode, errorCode) != 1) return false
-    return markSourceBlocked(sourceId, blockerCode) == 1
-  }
-
-  @Transaction
   fun removeSource(sourceId: String): Boolean = deleteSourceById(sourceId) == 1
 
   @Transaction
@@ -575,29 +576,28 @@ interface EngineDao {
   fun recordDiscovery(
     source: SourceEntity,
     writes: List<PendingDiscoveryWrite>,
+    reconcileJobs: Boolean,
   ): DiscoveryWriteCounts {
     upsertSource(source)
-    return recordDiscoveryWrites(writes, source.id, source.lastScanAt, writes.any { it.job != null })
+    return recordDiscoveryWrites(writes, source.id, source.lastScanAt, reconcileJobs)
   }
 
-  // A URI points to today's bytes. An older size can never be retried against it.
+  // Only a successful listing can retire unseen revisions. Keep receipts
+  // and the original job identity so an identical file can return without duplicates.
   @Query("""
     SELECT job.* FROM upload_jobs job
     JOIN local_revisions old ON old.id = job.revisionId
     WHERE job.sourceId = :sourceId AND job.state IN ('queued', 'retry_wait', 'blocked')
-      AND old.lastSeenAt != :scanAt AND EXISTS (
-        SELECT 1 FROM local_revisions latest
-        JOIN upload_jobs replacement ON replacement.revisionId = latest.id
-        WHERE latest.sourceId = old.sourceId AND latest.providerId = old.providerId
-          AND latest.relativePath = old.relativePath AND latest.lastSeenAt = :scanAt
-          AND latest.byteCount != old.byteCount
-      )
+      AND old.lastSeenAt != :scanAt
   """)
   fun supersededJobs(sourceId: String, scanAt: Long): List<UploadJobEntity>
 
   @Query("""
-    UPDATE upload_jobs SET state = 'queued', attemptCount = 0, inBatch = 0
-    WHERE sourceId = :sourceId AND state = 'cancelled' AND revisionId IN (
+    UPDATE upload_jobs SET state = 'queued', attemptCount = 0, inBatch = 0,
+      lastErrorCode = NULL, blockerCode = NULL, retryAt = NULL
+    WHERE sourceId = :sourceId AND (state = 'cancelled' OR
+      (state = 'blocked' AND lastErrorCode IN ('timeout','network','dns','connection_refused','server','remote_locked','rate_limited')))
+      AND revisionId IN (
       SELECT id FROM local_revisions WHERE sourceId = :sourceId AND lastSeenAt = :scanAt
     )
   """)
@@ -630,7 +630,10 @@ interface EngineDao {
         jobsAdded += 1
       }
     }
-    if (!reconcileJobs || scanAt == null) return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
+    if (!reconcileJobs || scanAt == null) {
+      if (jobsAdded > 0) includePendingUploads()
+      return DiscoveryWriteCounts(revisionsAdded, jobsAdded)
+    }
     // Run even on an unchanged scan to repair failures saved by older releases.
     jobsAdded += restoreCurrentJobs(sourceId, scanAt)
     val superseded = supersededJobs(sourceId, scanAt)
